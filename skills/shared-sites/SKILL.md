@@ -31,8 +31,9 @@ without the page knowing which scheme is in use.
 The served `/shared.js` is the source of truth for signatures, and it moves
 ahead of this file. Run `curl $SHARED_SERVER/shared.js` and read the function
 you are about to call. The callback-shaped APIs (`db.subscribe`, `ws.channel`)
-fail silently when called wrongly, so a mismatch looks like "the feature does
-not work" rather than an error.
+can fail silently when called wrongly, so a mismatch looks like "the feature does
+not work" rather than an error. Render document values as text with
+`textContent` rather than interpolating them into HTML.
 
 ### shared.db
 
@@ -140,8 +141,8 @@ shared deploy <dir> --name mysite
 ```
 
 Deploy packs the directory (dotfiles and `node_modules` excluded) into a gzipped
-tarball and POSTs it. The site goes live immediately at
-`http://<name>.<base-host><port>/` — e.g. `http://mysite.localhost:8787/`.
+tarball and POSTs it. The site goes live immediately. Use the URL printed by the CLI, which reflects
+the server’s subdomain or path routing.
 `--name` defaults to the lowercased directory base name; `--server` overrides
 the target (default `http://localhost:8787`, or `$SHARED_SERVER`). The base host
 lists every deployed site on its homepage.
@@ -149,7 +150,8 @@ lists every deployed site on its homepage.
 Deploys are attributed (git email if configured, plus `user@hostname`) and
 guarded against overwriting someone else's deploy: if the site changed since
 your last deploy, the CLI asks before overwriting. Non-interactive runs get
-"deploy cancelled" — re-run with `--force` if overwriting is intended.
+"deploy cancelled". Stop and confirm before using `--force`; only overwrite a
+site the user explicitly authorized you to replace.
 
 Data is scoped strictly to the requesting site — the first label of the Host in
 subdomain mode, the segment under the path prefix in path mode — so one site
@@ -176,10 +178,13 @@ current as a new version, so it is reversible.
 - Keep the site static and let `shared.db`/`ai`/`uploads`/`ws` be the backend.
 - Build the whole feature client-side; there is no server code to add.
 - Use `subscribe` for live UIs instead of polling.
-- Smoke-test a platform call against the real server before blaming the site:
-  append `/api/db/<collection>` to the URL `shared deploy` printed and POST to it
-  (`curl -X POST <site-url>api/db/<collection> -H 'Content-Type:
-  application/json' -d '{}'`), and the same for `/api/ai/chat`.
+- Verify with read-only checks first. Open the intended page and inspect its
+  network requests. For a DB check, use `shared.db.collection(name).list()`
+  on the intended site. A static research report does not need a DB or AI
+  smoke test.
+- If the feature requires testing writes or AI requests, use an authorized
+  disposable site or local instance with test data, not a live collection.
+  Verify the specific behavior and remove only the test records you created.
 - This file is served by the running server at `/skill.md`. Fetch it from there
   to match the deployed version: `curl $SHARED_SERVER/skill.md`. Its final
   section names the URL scheme that server actually uses.
