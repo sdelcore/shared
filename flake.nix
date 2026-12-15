@@ -17,6 +17,10 @@
           vendorHash = "sha256-afwv9acPqI5YJJGdKJSiRzcVYFl+cAIwiQFxhbLQ3cI=";
           subPackages = [ "cmd/sharedd" "cmd/shared" ];
           ldflags = [ "-s" "-w" ];
+          nativeCheckInputs = [ pkgs.nodejs ];
+          preCheck = ''
+            node --test
+          '';
         };
         default = shared;
       });
@@ -78,6 +82,13 @@
               '';
             };
 
+            publicOrigin = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              example = "https://shared.example.net";
+              description = "Canonical external HTTP(S) origin with no path or trailing slash; allows a separate internal baseHost alias. If publicUrl is also set the origins must agree. Forwarded headers are not trusted.";
+            };
+
             aiModel = lib.mkOption {
               type = lib.types.str;
               default = "claude-opus-4-8";
@@ -114,6 +125,8 @@
                 SHARED_AI_MODEL = cfg.aiModel;
               } // lib.optionalAttrs (cfg.publicUrl != null) {
                 SHARED_PUBLIC_URL = cfg.publicUrl;
+              } // lib.optionalAttrs (cfg.publicOrigin != null) {
+                SHARED_PUBLIC_ORIGIN = cfg.publicOrigin;
               };
 
               serviceConfig = {
@@ -143,7 +156,7 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ go gopls ];
+          packages = with pkgs; [ go gopls nodejs ];
         };
       });
     };

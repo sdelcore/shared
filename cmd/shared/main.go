@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -38,7 +37,10 @@ commands:
   versions NAME [--server URL]                list a site's saved versions
   backup [file] [--server URL]                download a tarball of all server data
   init [dir]                                  scaffold a new site directory
-  skill install [--force] [--server URL]      install the shared-sites skill into ~/.claude/skills
+  skill install [--force] [--server URL]      install the shared-sites skill
+  server list | add NAME URL | use NAME      manage saved server profiles
+  server set-project NAME|URL                set this project's server
+  doctor [--server URL|--profile NAME] [--json] diagnose selected server
 `
 
 func main() {
@@ -65,19 +67,16 @@ func main() {
 		cmdInit(os.Args[2:])
 	case "skill":
 		cmdSkill(os.Args[2:])
+	case "server":
+		cmdServer(os.Args[2:])
+	case "doctor":
+		cmdDoctor(os.Args[2:])
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:
 		fmt.Fprintf(os.Stderr, "shared: unknown command %q\n\n%s", os.Args[1], usage)
 		os.Exit(2)
 	}
-}
-
-func defaultServer() string {
-	if s := os.Getenv("SHARED_SERVER"); s != "" {
-		return s
-	}
-	return "http://localhost:8787"
 }
 
 func fatal(format string, args ...any) {
@@ -88,15 +87,23 @@ func fatal(format string, args ...any) {
 func cmdDeploy(args []string) {
 	fs := flag.NewFlagSet("deploy", flag.ExitOnError)
 	name := fs.String("name", "", "site name (default: directory base name)")
-	server := fs.String("server", defaultServer(), "shared server URL")
+	server := fs.String("server", "", "shared server URL")
+	profile := fs.String("profile", "", "saved server profile")
 	force := fs.Bool("force", false, "overwrite without checking who deployed last")
-	fs.Parse(args)
+	dryRun := fs.Bool("dry-run", false, "preview replacement without deploying or writing local state")
+	parseFlags(fs, args)
 
 	dir := "."
 	if fs.NArg() > 0 {
 		dir = fs.Arg(0)
-		fs.Parse(fs.Args()[1:])
+
 	}
+
+	choice, choiceErr := chooseServer(*server, *profile)
+	if choiceErr != nil {
+		fatal("%v", choiceErr)
+	}
+	*server = choice.URL
 
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -120,11 +127,49 @@ func cmdDeploy(args []string) {
 
 	deployer := deployerIdentity(abs)
 	prevSeq := loadDeployState(abs, *name, *server)
+	hadLocalState := prevSeq > 0
+	hasPrevVersion := hadLocalState
+	localFiles, err := packagedFiles(tarball.Bytes())
+	if err != nil {
+		fatal("reading package snapshot: %v", err)
+	}
+	remote, manifestStatus, manifestErr := remoteManifest(*server, *name)
+	if *dryRun {
+		if manifestErr != nil {
+			fatal("manifest request failed: %s", friendlyNetworkError(manifestErr))
+		}
+		if manifestStatus == http.StatusNotFound {
+			fatal("server does not support /api/manifest; dry-run cannot safely guess")
+		}
+		if manifestStatus != http.StatusOK {
+			fatal("manifest request failed: HTTP %d", manifestStatus)
+		}
+		fmt.Fprintln(os.Stderr, "NOTICE: deploy replaces the complete remote site; files absent from this package will be removed.")
+		printPlan(os.Stdout, localFiles, remote.Files)
+		return
+	}
+	if manifestErr == nil && manifestStatus == http.StatusOK {
+		if !hadLocalState {
+			prevSeq = remote.Version
+			hasPrevVersion = true
+		}
+		fmt.Fprintln(os.Stderr, "NOTICE: deploy replaces the complete remote site; files absent from this package will be removed.")
+		fmt.Fprintln(os.Stderr, "Removal preview:")
+		printPlan(os.Stderr, localFiles, remote.Files)
+	} else if manifestStatus == http.StatusNotFound {
+		fmt.Fprintln(os.Stderr, "NOTICE: deploy replaces the complete remote site; files absent from this package will be removed.")
+		fmt.Fprintln(os.Stderr, "shared: server has no manifest endpoint; removal preview unavailable; proceeding with legacy deploy")
+	} else if manifestErr != nil {
+		fatal("manifest request failed: %s", friendlyNetworkError(manifestErr))
+	} else {
+		fatal("manifest request failed: HTTP %d; refusing deployment without a reliable preview", manifestStatus)
+	}
+	provenance := sourceProvenance(abs)
 
 	// With no local deploy state (fresh checkout, new machine) the server
 	// cannot check for us, so ask it who deployed last and warn if it wasn't
 	// this identity.
-	if prevSeq == 0 && !*force {
+	if !hadLocalState && !*force {
 		if cur := currentDeploy(*server, *name); cur != nil && cur.Deployer != "" && cur.Deployer != deployer {
 			if !confirm(fmt.Sprintf("%s was last deployed by %s at %s — overwrite?", *name, cur.Deployer, cur.Time)) {
 				fatal("deploy cancelled")
@@ -134,7 +179,7 @@ func cmdDeploy(args []string) {
 
 	endpoint := strings.TrimRight(*server, "/") + "/api/deploy?site=" + url.QueryEscape(*name)
 	data := tarball.Bytes()
-	status, body := postDeploy(endpoint, data, deployer, prevSeq, *force)
+	status, body := postDeploy(endpoint, data, deployer, prevSeq, hasPrevVersion, *force, provenance)
 
 	if status == http.StatusConflict {
 		var c struct {
@@ -151,7 +196,7 @@ func cmdDeploy(args []string) {
 		if !confirm(fmt.Sprintf("%s was deployed by %s at %s since your last deploy — overwrite?", *name, c.Deployer, c.Time)) {
 			fatal("deploy cancelled")
 		}
-		status, body = postDeploy(endpoint, data, deployer, prevSeq, true)
+		status, body = postDeploy(endpoint, data, deployer, prevSeq, hasPrevVersion, true, provenance)
 	}
 
 	if status < 200 || status > 299 {
@@ -166,11 +211,19 @@ func cmdDeploy(args []string) {
 	}
 	if out.Version > 0 {
 		saveDeployState(abs, *name, *server, out.Version)
+		if err := saveReceipt(abs, provenance, *name, out.Version, out.URL, *server); err != nil {
+			fmt.Fprintf(os.Stderr, "shared: warning: saving recovery receipt: %v\n", err)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "Deployed %s v%d from %s (commit %s, dirty=%t, untracked=%t). Recovery receipt: %s\n", *name, out.Version, abs, provenance.Commit, provenance.Dirty, provenance.Untracked, filepath.Join(abs, ".shared", "receipt.json"))
+	fmt.Fprintf(os.Stderr, "Recovery: shared rollback %s --server %s (requires a retained previous version).\n", *name, *server)
+	if provenance.Repository == "" {
+		fmt.Fprintln(os.Stderr, "Source is not in a Git repository, or Git is unavailable. Deployment is not a source backup.")
 	}
 	fmt.Println(out.URL)
 }
 
-func postDeploy(endpoint string, data []byte, deployer string, prevSeq int64, force bool) (int, []byte) {
+func postDeploy(endpoint string, data []byte, deployer string, prevSeq int64, hasPrev bool, force bool, provenance provenance) (int, []byte) {
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(data))
 	if err != nil {
 		fatal("%v", err)
@@ -179,15 +232,16 @@ func postDeploy(endpoint string, data []byte, deployer string, prevSeq int64, fo
 	if deployer != "" {
 		req.Header.Set("X-Shared-Deployer", deployer)
 	}
-	if prevSeq > 0 {
+	if hasPrev {
 		req.Header.Set("X-Shared-Prev-Version", strconv.FormatInt(prevSeq, 10))
 	}
 	if force {
 		req.Header.Set("X-Shared-Force", "1")
 	}
-	resp, err := http.DefaultClient.Do(req)
+	req.Header.Set("X-Shared-Provenance", provenanceHeader(provenance))
+	resp, err := httpClient(true).Do(req)
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", friendlyNetworkError(err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
@@ -227,7 +281,7 @@ type deployInfo struct {
 }
 
 func currentDeploy(server, name string) *deployInfo {
-	resp, err := http.Get(strings.TrimRight(server, "/") + "/api/versions?site=" + url.QueryEscape(name))
+	resp, err := httpClient(false).Get(strings.TrimRight(server, "/") + "/api/versions?site=" + url.QueryEscape(name))
 	if err != nil {
 		return nil
 	}
@@ -386,10 +440,17 @@ func buildTarball(root string) (*bytes.Buffer, error) {
 
 func cmdList(args []string) {
 	fs := flag.NewFlagSet("list", flag.ExitOnError)
-	server := fs.String("server", defaultServer(), "shared server URL")
-	fs.Parse(args)
+	server := fs.String("server", "", "shared server URL")
+	profile := fs.String("profile", "", "saved server profile")
+	parseFlags(fs, args)
 
-	resp, err := http.Get(strings.TrimRight(*server, "/") + "/api/sites")
+	choice, choiceErr := chooseServer(*server, *profile)
+	if choiceErr != nil {
+		fatal("%v", choiceErr)
+	}
+	*server = choice.URL
+
+	resp, err := httpClient(false).Get(strings.TrimRight(*server, "/") + "/api/sites")
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -428,7 +489,7 @@ func cmdList(args []string) {
 // listing, so the CLI never has to know whether the server uses subdomains or
 // path routing.
 func siteURLFromServer(server, name string) (string, bool) {
-	resp, err := http.Get(strings.TrimRight(server, "/") + "/api/sites")
+	resp, err := httpClient(false).Get(strings.TrimRight(server, "/") + "/api/sites")
 	if err != nil {
 		return "", false
 	}
@@ -459,32 +520,27 @@ func siteURLFromServer(server, name string) (string, bool) {
 
 func cmdOpen(args []string) {
 	fs := flag.NewFlagSet("open", flag.ExitOnError)
-	server := fs.String("server", defaultServer(), "shared server URL")
-	fs.Parse(args)
+	server := fs.String("server", "", "shared server URL")
+	profile := fs.String("profile", "", "saved server profile")
+	parseFlags(fs, args)
+
+	choice, choiceErr := chooseServer(*server, *profile)
+	if choiceErr != nil {
+		fatal("%v", choiceErr)
+	}
+	*server = choice.URL
 
 	if fs.NArg() < 1 {
 		fmt.Fprintln(os.Stderr, "usage: shared open NAME [--server URL]")
 		os.Exit(2)
 	}
 	name := fs.Arg(0)
-	fs.Parse(fs.Args()[1:])
 
-	// Ask the server for the site's URL: it depends on the URL mode the server
-	// runs in (subdomain or path), and the local guess is only a fallback for a
-	// server that does not report it.
+	// Only the server knows its URL mode and external origin. Never open an
+	// invented subdomain when discovery fails or the site does not exist.
 	siteURL, ok := siteURLFromServer(*server, name)
 	if !ok {
-		u, err := url.Parse(*server)
-		if err != nil || u.Host == "" {
-			fatal("invalid server URL %q", *server)
-		}
-		host := u.Host
-		if h, p, err := net.SplitHostPort(u.Host); err == nil {
-			host = net.JoinHostPort(name+"."+h, p)
-		} else {
-			host = name + "." + host
-		}
-		siteURL = u.Scheme + "://" + host + "/"
+		fatal("server did not report a URL for %q; check shared doctor and shared list, or update an older server", name)
 	}
 	fmt.Println(siteURL)
 	switch runtime.GOOS {
@@ -499,22 +555,28 @@ func cmdOpen(args []string) {
 
 func cmdRm(args []string) {
 	fs := flag.NewFlagSet("rm", flag.ExitOnError)
-	server := fs.String("server", defaultServer(), "shared server URL")
-	fs.Parse(args)
+	server := fs.String("server", "", "shared server URL")
+	profile := fs.String("profile", "", "saved server profile")
+	parseFlags(fs, args)
+
+	choice, choiceErr := chooseServer(*server, *profile)
+	if choiceErr != nil {
+		fatal("%v", choiceErr)
+	}
+	*server = choice.URL
 
 	if fs.NArg() < 1 {
 		fmt.Fprintln(os.Stderr, "usage: shared rm NAME [--server URL]")
 		os.Exit(2)
 	}
 	name := fs.Arg(0)
-	fs.Parse(fs.Args()[1:])
 
 	endpoint := strings.TrimRight(*server, "/") + "/api/sites/" + url.PathEscape(name)
 	req, err := http.NewRequest(http.MethodDelete, endpoint, nil)
 	if err != nil {
 		fatal("%v", err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient(false).Do(req)
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -529,15 +591,21 @@ func cmdRm(args []string) {
 
 func cmdRollback(args []string) {
 	fs := flag.NewFlagSet("rollback", flag.ExitOnError)
-	server := fs.String("server", defaultServer(), "shared server URL")
-	fs.Parse(args)
+	server := fs.String("server", "", "shared server URL")
+	profile := fs.String("profile", "", "saved server profile")
+	parseFlags(fs, args)
+
+	choice, choiceErr := chooseServer(*server, *profile)
+	if choiceErr != nil {
+		fatal("%v", choiceErr)
+	}
+	*server = choice.URL
 
 	if fs.NArg() < 1 {
 		fmt.Fprintln(os.Stderr, "usage: shared rollback NAME [--server URL]")
 		os.Exit(2)
 	}
 	name := fs.Arg(0)
-	fs.Parse(fs.Args()[1:])
 
 	endpoint := strings.TrimRight(*server, "/") + "/api/rollback?site=" + url.QueryEscape(name)
 	req, err := http.NewRequest(http.MethodPost, endpoint, nil)
@@ -545,7 +613,7 @@ func cmdRollback(args []string) {
 		fatal("%v", err)
 	}
 	req.Header.Set("X-Shared-Deployer", deployerIdentity("."))
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient(false).Do(req)
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -566,17 +634,23 @@ func cmdRollback(args []string) {
 
 func cmdVersions(args []string) {
 	fs := flag.NewFlagSet("versions", flag.ExitOnError)
-	server := fs.String("server", defaultServer(), "shared server URL")
-	fs.Parse(args)
+	server := fs.String("server", "", "shared server URL")
+	profile := fs.String("profile", "", "saved server profile")
+	parseFlags(fs, args)
+
+	choice, choiceErr := chooseServer(*server, *profile)
+	if choiceErr != nil {
+		fatal("%v", choiceErr)
+	}
+	*server = choice.URL
 
 	if fs.NArg() < 1 {
 		fmt.Fprintln(os.Stderr, "usage: shared versions NAME [--server URL]")
 		os.Exit(2)
 	}
 	name := fs.Arg(0)
-	fs.Parse(fs.Args()[1:])
 
-	resp, err := http.Get(strings.TrimRight(*server, "/") + "/api/versions?site=" + url.QueryEscape(name))
+	resp, err := httpClient(false).Get(strings.TrimRight(*server, "/") + "/api/versions?site=" + url.QueryEscape(name))
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -613,19 +687,26 @@ func cmdVersions(args []string) {
 
 func cmdBackup(args []string) {
 	fs := flag.NewFlagSet("backup", flag.ExitOnError)
-	server := fs.String("server", defaultServer(), "shared server URL")
-	fs.Parse(args)
+	server := fs.String("server", "", "shared server URL")
+	profile := fs.String("profile", "", "saved server profile")
+	parseFlags(fs, args)
+
+	choice, choiceErr := chooseServer(*server, *profile)
+	if choiceErr != nil {
+		fatal("%v", choiceErr)
+	}
+	*server = choice.URL
 
 	dest := ""
 	if fs.NArg() > 0 {
 		dest = fs.Arg(0)
-		fs.Parse(fs.Args()[1:])
+
 	}
 	if dest == "" {
 		dest = "shared-backup-" + time.Now().Format("20060102-150405") + ".tar.gz"
 	}
 
-	resp, err := http.Get(strings.TrimRight(*server, "/") + "/api/export")
+	resp, err := httpClient(true).Get(strings.TrimRight(*server, "/") + "/api/export")
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -652,7 +733,9 @@ func cmdBackup(args []string) {
 
 func cmdInit(args []string) {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
-	fs.Parse(args)
+	agent := fs.String("agent", "claude", "agent skill location: claude, pi, codex, or agents")
+	template := fs.String("template", "basic", "starter template: basic, report, proposal, or dashboard")
+	parseFlags(fs, args)
 
 	dir := "."
 	if fs.NArg() > 0 {
@@ -662,15 +745,34 @@ func cmdInit(args []string) {
 		fatal("%v", err)
 	}
 
+	starter, err := web.StarterFiles(*template)
+	if err != nil {
+		fatal("%v", err)
+	}
+	skillRel := map[string]string{"claude": ".claude/skills", "pi": ".pi/skills", "codex": ".codex/skills", "agents": ".agents/skills"}[*agent]
+	if skillRel == "" {
+		fatal("unknown agent %q (choose claude, pi, codex, or agents)", *agent)
+	}
 	files := []struct {
 		path    string
 		content []byte
-	}{
-		{filepath.Join(dir, "index.html"), web.InitIndexHTML},
-		{filepath.Join(dir, ".claude", "skills", "shared-sites", "SKILL.md"), embeddedSkill()},
+	}{}
+	for name, content := range starter {
+		clean := filepath.Clean(filepath.FromSlash(name))
+		if name == "" || clean == "." || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			fatal("unsafe starter path %q", name)
+		}
+		files = append(files, struct {
+			path    string
+			content []byte
+		}{filepath.Join(dir, clean), content})
 	}
+	files = append(files, struct {
+		path    string
+		content []byte
+	}{filepath.Join(dir, skillRel, "shared-sites", "SKILL.md"), embeddedSkill()})
 	for _, file := range files {
-		if _, err := os.Stat(file.path); err == nil {
+		if _, err := os.Lstat(file.path); err == nil {
 			fmt.Printf("skip %s (exists)\n", file.path)
 			continue
 		} else if !os.IsNotExist(err) {
@@ -697,7 +799,7 @@ func embeddedSkill() []byte {
 // fetchSkill pulls the skill from the server so the installed copy matches the
 // server that is actually running, not the version this CLI was built from.
 func fetchSkill(server, name string) ([]byte, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := httpClient(false)
 	resp, err := client.Get(strings.TrimRight(server, "/") + "/api/skills/" + name)
 	if err != nil {
 		return nil, err
@@ -725,15 +827,28 @@ func cmdSkill(args []string) {
 	}
 	fs := flag.NewFlagSet("skill install", flag.ExitOnError)
 	force := fs.Bool("force", false, "overwrite an existing skill file")
-	server := fs.String("server", defaultServer(), "shared server URL")
-	fs.Parse(args[1:])
+	agent := fs.String("agent", "claude", "target agent: claude, pi, codex, or agents")
+	dir := fs.String("dir", "", "explicit destination directory")
+	server := fs.String("server", "", "shared server URL")
+	profile := fs.String("profile", "", "saved server profile")
+	parseFlags(fs, args[1:])
+	choice, choiceErr := chooseServer(*server, *profile)
+	if choiceErr != nil {
+		fatal("%v", choiceErr)
+	}
+	*server = choice.URL
 
 	home, err := os.UserHomeDir()
 	if err != nil {
 		fatal("%v", err)
 	}
-	dest := filepath.Join(home, ".claude", "skills", "shared-sites", "SKILL.md")
-	if _, err := os.Stat(dest); err == nil && !*force {
+	dest := ""
+	if *dir != "" {
+		dest = filepath.Join(*dir, "shared-sites", "SKILL.md")
+	} else if dest, err = skillDestination(*agent, home); err != nil {
+		fatal("%v", err)
+	}
+	if _, err := os.Lstat(dest); err == nil && !*force {
 		fmt.Printf("skip %s (exists; --force to overwrite)\n", dest)
 		return
 	} else if err != nil && !os.IsNotExist(err) {
@@ -753,7 +868,10 @@ func cmdSkill(args []string) {
 	if err := os.WriteFile(dest, body, 0o644); err != nil {
 		fatal("writing %s: %v", dest, err)
 	}
-	fmt.Printf("wrote %s (from %s)\n", dest, source)
+	if err := skillSidecar(dest, source, body); err != nil {
+		fatal("writing provenance: %v", err)
+	}
+	fmt.Printf("wrote %s (from %s, sha256 %s)\n", dest, source, hashBytes(body))
 }
 
 func humanSize(n int64) string {

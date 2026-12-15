@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/sdelcore/shared/internal/store"
 	"github.com/sdelcore/shared/internal/web"
@@ -18,21 +19,26 @@ type Server struct {
 	KeepVersions            int
 	URLMode                 string
 	PathPrefix              string
-	// PublicURL is the canonical "scheme://host[:port]" clients actually use,
-	// when the server runs behind a TLS proxy. Empty means the listen address
-	// describes itself, which is the default.
+	PublicOrigin            string
+	// PublicURL preserves the established SHARED_PUBLIC_URL configuration API.
 	PublicURL string
 
-	publicScheme, publicAuthority string
-
-	store *store.Store
-	meta  *metaStore
-	hub   *Hub
-	api   *http.ServeMux
-	ai    *limiter
+	mutationMu sync.Mutex
+	store      *store.Store
+	meta       *metaStore
+	hub        *Hub
+	api        *http.ServeMux
+	ai         *limiter
 }
 
-func New(addr, dataDir, baseHost string, keepVersions int, urlMode, pathPrefix, publicURL string) (*Server, error) {
+func New(addr, dataDir, baseHost string, keepVersions int, urlMode, pathPrefix string, publicURLs ...string) (*Server, error) {
+	if len(publicURLs) > 1 {
+		return nil, fmt.Errorf("at most one public URL may be configured")
+	}
+	publicURL := ""
+	if len(publicURLs) == 1 {
+		publicURL = publicURLs[0]
+	}
 	mode, err := normalizeURLMode(urlMode)
 	if err != nil {
 		return nil, err
@@ -45,13 +51,14 @@ func New(addr, dataDir, baseHost string, keepVersions int, urlMode, pathPrefix, 
 	if err != nil {
 		return nil, err
 	}
-	publicScheme, publicAuthority := "", ""
+	if _, err := validatePublicOrigin(public, mode); err != nil {
+		return nil, err
+	}
 	if public != "" {
 		u, err := neturl.Parse(public)
 		if err != nil {
 			return nil, fmt.Errorf("invalid public URL %q: %v", public, err)
 		}
-		publicScheme, publicAuthority = u.Scheme, u.Host
 		// The host header a proxied request carries is the public host, and the
 		// site is read from it in subdomain mode, so the two cannot disagree.
 		if baseHost == "" {
@@ -77,23 +84,23 @@ func New(addr, dataDir, baseHost string, keepVersions int, urlMode, pathPrefix, 
 		return nil, err
 	}
 	s := &Server{
-		Addr:            addr,
-		DataDir:         dataDir,
-		BaseHost:        baseHost,
-		KeepVersions:    keepVersions,
-		URLMode:         mode,
-		PathPrefix:      prefix,
-		PublicURL:       public,
-		publicScheme:    publicScheme,
-		publicAuthority: publicAuthority,
-		store:           st,
-		meta:            meta,
-		hub:             NewHub(),
-		api:             http.NewServeMux(),
-		ai:              newAILimiter(),
+		Addr:         addr,
+		DataDir:      dataDir,
+		BaseHost:     baseHost,
+		KeepVersions: keepVersions,
+		URLMode:      mode,
+		PathPrefix:   prefix,
+		PublicURL:    public,
+		store:        st,
+		meta:         meta,
+		hub:          NewHub(),
+		api:          http.NewServeMux(),
+		ai:           newAILimiter(),
 	}
 	s.sweep()
 
+	s.api.HandleFunc("GET /api/info", s.handleInfo)
+	s.api.HandleFunc("GET /api/manifest", s.handleManifest)
 	s.api.HandleFunc("POST /api/deploy", s.handleDeploy)
 	s.api.HandleFunc("POST /api/rollback", s.handleRollback)
 	s.api.HandleFunc("GET /api/versions", s.handleVersions)
@@ -115,6 +122,20 @@ func New(addr, dataDir, baseHost string, keepVersions int, urlMode, pathPrefix, 
 	s.api.HandleFunc("GET /api/skills/{name}", s.handleSkillGet)
 
 	return s, nil
+}
+
+// SetPublicOrigin sets the canonical externally visible origin. Configure it
+// before serving requests; forwarded headers are intentionally ignored.
+func (s *Server) SetPublicOrigin(origin string) error {
+	validated, err := validatePublicOrigin(origin, s.URLMode)
+	if err != nil {
+		return err
+	}
+	if validated != "" && s.PublicURL != "" && !strings.EqualFold(validated, s.PublicURL) {
+		return fmt.Errorf("SHARED_PUBLIC_URL and SHARED_PUBLIC_ORIGIN must identify the same origin")
+	}
+	s.PublicOrigin = validated
+	return nil
 }
 
 func (s *Server) ListenAndServe() error {
@@ -140,13 +161,15 @@ func (s *Server) routeHost(w http.ResponseWriter, r *http.Request) {
 		s.api.ServeHTTP(w, r)
 	case r.URL.Path == "/shared.js":
 		s.handleSharedJS(w, r)
-	case r.URL.Path == "/favicon.svg" && siteFromHost(r.Host, s.BaseHost) == "":
+	case r.URL.Path == "/shared.d.ts":
+		s.handleSharedTypes(w, r)
+	case r.URL.Path == "/favicon.svg" && s.siteFromHost(r.Host) == "":
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.Write(web.FaviconSVG)
 	// Base host only: on a site host this path belongs to the site, and
 	// intercepting it would shadow a deployed file of the same name.
-	case r.URL.Path == "/skill.md" && siteFromHost(r.Host, s.BaseHost) == "":
+	case r.URL.Path == "/skill.md" && s.siteFromHost(r.Host) == "":
 		s.handleSkillMD(w, r)
 	case strings.HasPrefix(r.URL.Path, "/uploads/"):
 		s.handleServeUpload(w, r)
@@ -192,6 +215,8 @@ func (s *Server) routePath(w http.ResponseWriter, r *http.Request) {
 		s.api.ServeHTTP(w, r)
 	case p == "/shared.js":
 		s.handleSharedJS(w, r)
+	case p == "/shared.d.ts":
+		s.handleSharedTypes(w, r)
 	case p == "/favicon.svg":
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
@@ -210,6 +235,8 @@ func (s *Server) routeSite(w http.ResponseWriter, r *http.Request) {
 		s.api.ServeHTTP(w, r)
 	case r.URL.Path == "/shared.js":
 		s.handleSharedJS(w, r)
+	case r.URL.Path == "/shared.d.ts":
+		s.handleSharedTypes(w, r)
 	case strings.HasPrefix(r.URL.Path, "/uploads/"):
 		s.handleServeUpload(w, r)
 	default:

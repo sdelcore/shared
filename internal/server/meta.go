@@ -17,11 +17,20 @@ const (
 	viewFlushEvery   = 30 * time.Second
 )
 
+type deployProvenance struct {
+	Directory  string `json:"directory"`
+	Repository string `json:"repository"`
+	Commit     string `json:"commit"`
+	Dirty      bool   `json:"dirty"`
+	Untracked  bool   `json:"untracked"`
+}
+
 type deployRecord struct {
-	Seq      int64  `json:"seq"`
-	Time     string `json:"time"`
-	Deployer string `json:"deployer,omitempty"`
-	Source   string `json:"source"`
+	Seq        int64             `json:"seq"`
+	Time       string            `json:"time"`
+	Deployer   string            `json:"deployer,omitempty"`
+	Source     string            `json:"source"`
+	Provenance *deployProvenance `json:"provenance,omitempty"`
 }
 
 type viewStats struct {
@@ -133,8 +142,28 @@ func (m *metaStore) current(site string) *deployRecord {
 	return &rec
 }
 
+// currentReadOnly reads metadata without cache population or legacy migration.
+func (m *metaStore) currentReadOnly(site string) (*deployRecord, error) {
+	data, err := os.ReadFile(m.path(site))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var sm siteMeta
+	if err := json.Unmarshal(data, &sm); err != nil {
+		return nil, err
+	}
+	if len(sm.Deploys) == 0 {
+		return nil, nil
+	}
+	rec := sm.Deploys[len(sm.Deploys)-1]
+	return &rec, nil
+}
+
 // record appends a deploy record and returns its sequence number.
-func (m *metaStore) record(site, deployer, source string) int64 {
+func (m *metaStore) record(site, deployer, source string, provenance ...*deployProvenance) int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sm := m.load(site)
@@ -146,11 +175,16 @@ func (m *metaStore) record(site, deployer, source string) int64 {
 	if sm.CreatedAt == "" {
 		sm.CreatedAt = now
 	}
+	var sourceProvenance *deployProvenance
+	if len(provenance) > 0 {
+		sourceProvenance = provenance[0]
+	}
 	sm.Deploys = append(sm.Deploys, deployRecord{
-		Seq:      seq,
-		Time:     now,
-		Deployer: deployer,
-		Source:   source,
+		Seq:        seq,
+		Time:       now,
+		Deployer:   deployer,
+		Source:     source,
+		Provenance: sourceProvenance,
 	})
 	if len(sm.Deploys) > maxDeployHistory {
 		sm.Deploys = sm.Deploys[len(sm.Deploys)-maxDeployHistory:]
