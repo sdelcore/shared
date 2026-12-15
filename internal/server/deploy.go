@@ -449,6 +449,15 @@ func extractTarball(r io.Reader, root string) error {
 	}
 }
 
+// siteOrigin is the scheme and host[:port] every stated site URL builds from.
+// A configured public URL wins, because behind a TLS proxy the listen address
+// stops describing how clients reach the server; otherwise it is http plus the
+// port sharedd listens on (omitted when that is 80).
+func (s *Server) siteOrigin() (scheme, authority string) {
+	u, _ := url.Parse(s.effectiveOrigin())
+	return u.Scheme, u.Host
+}
+
 // siteURL is the live address of a site, in whichever scheme the server runs.
 // It is the only place that composes a site URL, so deploy, rollback, the sites
 // listing and the CLI all state the same thing.
@@ -465,6 +474,9 @@ func (s *Server) siteURL(site string) string {
 func (s *Server) effectiveOrigin() string {
 	if s.PublicOrigin != "" {
 		return s.PublicOrigin
+	}
+	if s.PublicURL != "" {
+		return s.PublicURL
 	}
 	port := ""
 	if _, p, err := net.SplitHostPort(s.Addr); err == nil && p != "" && p != "80" {

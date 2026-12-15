@@ -55,20 +55,38 @@
             urlMode = lib.mkOption {
               type = lib.types.enum [ "subdomain" "path" ];
               default = "subdomain";
-              description = "Address sites by subdomain or by a path on one host.";
+              description = ''
+                How sites are addressed: `subdomain` gives each site its own host
+                (`<name>.<baseHost>`), `path` puts every site under one prefix
+                (`<baseHost><pathPrefix>/<name>/`) for hosts without wildcard DNS.
+              '';
             };
 
             pathPrefix = lib.mkOption {
               type = lib.types.str;
               default = "/s";
-              description = "Site URL prefix when urlMode is path.";
+              example = "/sites";
+              description = "Path-mode prefix; sites live at <pathPrefix>/<name>/.";
+            };
+
+            publicUrl = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              example = "https://shared.example.com";
+              description = ''
+                Origin clients actually use, when a reverse proxy (e.g.
+                `tailscale serve`) terminates TLS in front of sharedd. Scheme and
+                host[:port] only, no path. Every URL the server states is built
+                from it instead of from the listen address. Its host must match
+                {option}`baseHost`.
+              '';
             };
 
             publicOrigin = lib.mkOption {
               type = lib.types.nullOr lib.types.str;
               default = null;
               example = "https://shared.example.net";
-              description = "Canonical external HTTP(S) origin, including an optional port, with no path. Set this behind an HTTPS reverse proxy; forwarded headers are not trusted.";
+              description = "Canonical external HTTP(S) origin with no path or trailing slash; allows a separate internal baseHost alias. If publicUrl is also set the origins must agree. Forwarded headers are not trusted.";
             };
 
             aiModel = lib.mkOption {
@@ -105,6 +123,8 @@
                 SHARED_URL_MODE = cfg.urlMode;
                 SHARED_PATH_PREFIX = cfg.pathPrefix;
                 SHARED_AI_MODEL = cfg.aiModel;
+              } // lib.optionalAttrs (cfg.publicUrl != null) {
+                SHARED_PUBLIC_URL = cfg.publicUrl;
               } // lib.optionalAttrs (cfg.publicOrigin != null) {
                 SHARED_PUBLIC_ORIGIN = cfg.publicOrigin;
               };

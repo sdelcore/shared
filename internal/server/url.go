@@ -79,6 +79,33 @@ func normalizeURLMode(mode string) (string, error) {
 	return "", fmt.Errorf("invalid URL mode %q (want %q or %q)", mode, URLModeSubdomain, URLModePath)
 }
 
+// normalizePublicURL canonicalises SHARED_PUBLIC_URL to "scheme://host[:port]".
+// When a server sits behind a TLS proxy, the listen address stops describing
+// how clients reach it: the proxy terminates https on 443 and forwards to a
+// loopback port, so every URL the server states has to come from this instead.
+// An empty value means "no public URL configured", which keeps the listen
+// address as the source of truth.
+func normalizePublicURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(raw, "?#") {
+		return "", fmt.Errorf("invalid public URL: no query or fragment")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid public URL")
+	}
+	if u.Path != "" && u.Path != "/" {
+		return "", fmt.Errorf("invalid public URL: no path")
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	u.Path, u.RawPath = "", ""
+	return validatePublicOrigin(u.String(), URLModePath)
+}
+
 // normalizePathPrefix canonicalises a configured prefix to the form the router
 // matches: one leading slash, no trailing slash, no empty or traversal
 // segments. Each segment follows the site-name rules, since the segment after
@@ -158,8 +185,14 @@ func (s *Server) injectURLConfig(body []byte, html bool) []byte {
 func (s *Server) urlFormatSection() string {
 	origin := s.effectiveOrigin()
 	u, _ := url.Parse(origin)
+	public := ""
+	if s.PublicOrigin != "" || s.PublicURL != "" {
+		public = "This server is published at `" + origin + "`, so site addresses\n" +
+			"use that host rather than the address sharedd listens on.\n\n"
+	}
 	if s.URLMode == URLModePath {
 		return "\n## Where sites live on this server\n\n" +
+			public +
 			"**Path mode.** Every site shares one host and is addressed by its path:\n\n" +
 			"    " + origin + s.PathPrefix + "/<site-name>/\n\n" +
 			"There are no per-site subdomains here — the host only routes on the path, so a\n" +
@@ -172,6 +205,7 @@ func (s *Server) urlFormatSection() string {
 			"`/api/...` path of its own.\n"
 	}
 	return "\n## Where sites live on this server\n\n" +
+		public +
 		"**Subdomain mode.** Every site is its own host: `" + u.Scheme + "://<site-name>." + u.Host + "/`.\n" +
 		"`shared deploy` prints the exact URL; use it rather than composing one. The SDK is\n" +
 		"loaded with `<script src=\"/shared.js\"></script>` and its `/api/...` calls are scoped\n" +
