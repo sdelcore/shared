@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -43,6 +44,31 @@ func withSite(r *http.Request, site string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), siteContextKey{}, site))
 }
 
+func validatePublicOrigin(raw string, mode string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Path != "" || strings.ContainsAny(raw, "?#") || strings.HasSuffix(u.Host, ":") {
+		return "", fmt.Errorf("invalid public origin (want http(s)://host[:port], without credentials, path, query, or fragment)")
+	}
+	host := u.Hostname()
+	if host == "" || strings.ContainsAny(host, "\t\r\n ") {
+		return "", fmt.Errorf("invalid public origin host %q", u.Host)
+	}
+	if port := u.Port(); port != "" {
+		n, e := strconv.Atoi(port)
+		if e != nil || n < 1 || n > 65535 {
+			return "", fmt.Errorf("invalid public origin port %q", port)
+		}
+	}
+	if mode == URLModeSubdomain && (net.ParseIP(host) != nil || strings.Contains(host, ":")) {
+		return "", fmt.Errorf("public origin %q cannot use subdomain mode with an IP address", raw)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
 func normalizeURLMode(mode string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "", URLModeSubdomain:
@@ -64,30 +90,20 @@ func normalizePublicURL(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
+	if strings.ContainsAny(raw, "?#") {
+		return "", fmt.Errorf("invalid public URL: no query or fragment")
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", fmt.Errorf("invalid public URL %q: %v", raw, err)
+		return "", fmt.Errorf("invalid public URL")
 	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return "", fmt.Errorf("invalid public URL %q: scheme must be http or https", raw)
+	if u.Path != "" && u.Path != "/" {
+		return "", fmt.Errorf("invalid public URL: no path")
 	}
-	if u.Opaque != "" || u.User != nil || u.Host == "" || u.Hostname() == "" {
-		return "", fmt.Errorf("invalid public URL %q: want %s://host[:port]", raw, scheme)
-	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return "", fmt.Errorf("invalid public URL %q: no query or fragment", raw)
-	}
-	// A single trailing slash is the obvious way to write "https://h.example/",
-	// and it means the same thing, so accept it. Anything deeper is a path.
-	if p := strings.TrimSuffix(u.Path, "/"); p != "" {
-		return "", fmt.Errorf("invalid public URL %q: no path", raw)
-	}
-	authority := strings.ToLower(u.Hostname())
-	if port := u.Port(); port != "" {
-		authority = net.JoinHostPort(authority, port)
-	}
-	return scheme + "://" + authority, nil
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	u.Path, u.RawPath = "", ""
+	return validatePublicOrigin(u.String(), URLModePath)
 }
 
 // normalizePathPrefix canonicalises a configured prefix to the form the router
@@ -167,34 +183,30 @@ func (s *Server) injectURLConfig(body []byte, html bool) []byte {
 // the agent installing or reading the skill learns which URL format this server
 // actually uses. It is content, not a runbook note.
 func (s *Server) urlFormatSection() string {
-	// With a public URL the section states it; unset, it keeps stating the base
-	// host alone, which is what this section has always done.
-	scheme, authority := s.siteOrigin()
-	if s.PublicURL == "" {
-		authority = s.BaseHost
-	}
+	origin := s.effectiveOrigin()
+	u, _ := url.Parse(origin)
 	public := ""
-	if s.PublicURL != "" {
-		public = "This server is published at `" + scheme + "://" + authority + "`, so site addresses\n" +
+	if s.PublicOrigin != "" || s.PublicURL != "" {
+		public = "This server is published at `" + origin + "`, so site addresses\n" +
 			"use that host rather than the address sharedd listens on.\n\n"
 	}
 	if s.URLMode == URLModePath {
 		return "\n## Where sites live on this server\n\n" +
 			public +
 			"**Path mode.** Every site shares one host and is addressed by its path:\n\n" +
-			"    " + scheme + "://" + authority + s.PathPrefix + "/<site-name>/\n\n" +
+			"    " + origin + s.PathPrefix + "/<site-name>/\n\n" +
 			"There are no per-site subdomains here — the host only routes on the path, so a\n" +
 			"deploy of `mysite` is at `" + s.PathPrefix + "/mysite/`, and its `index.html` is at\n" +
 			"`" + s.PathPrefix + "/mysite/index.html`. `shared deploy` prints the exact URL; use it\n" +
 			"rather than composing one. Inside a page the SDK is unchanged — keep\n" +
-			"`<script src=\"/shared.js\"></script>` and every `/api/...` call resolves against the\n" +
+			"`<script src=\"/shared.js\"></script>` and SDK API calls resolve against the\n" +
 			"site's own prefix automatically. Links between sites must include the prefix too\n" +
 			"(`" + s.PathPrefix + "/other-site/`), and a page must not hardcode a host-absolute\n" +
 			"`/api/...` path of its own.\n"
 	}
 	return "\n## Where sites live on this server\n\n" +
 		public +
-		"**Subdomain mode.** Every site is its own host: `" + scheme + "://<site-name>." + authority + "/`.\n" +
+		"**Subdomain mode.** Every site is its own host: `" + u.Scheme + "://<site-name>." + u.Host + "/`.\n" +
 		"`shared deploy` prints the exact URL; use it rather than composing one. The SDK is\n" +
 		"loaded with `<script src=\"/shared.js\"></script>` and its `/api/...` calls are scoped\n" +
 		"to the current site by the host name.\n"

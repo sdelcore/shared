@@ -39,6 +39,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := srv.SetPublicOrigin(os.Getenv("SHARED_PUBLIC_ORIGIN")); err != nil {
+		log.Fatal(err)
+	}
 	log.Printf("shared listening on %s (data: %s, url mode: %s)", addr, dataDir, srv.URLMode)
 	if srv.PublicURL != "" {
 		log.Printf("sites are published at %s", srv.PublicURL)

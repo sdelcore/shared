@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proposal and review — edit this title</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="masthead"><span>WORKING PAPER / PROPOSAL</span><span>VERSION 01 · EDIT DATE</span></header>
+<main>
+  <p class="eyebrow">FIVE-MINUTE READ <span class="status">PROPOSED</span></p>
+  <h1>Make the decision easy to see.</h1>
+  <p class="lede">Summarize the change, its intended benefit, and the decision needed in this short opening. Name the audience and deadline.</p>
+  <section id="summary" data-comment-section>
+    <h2>At a glance</h2>
+    <dl class="facts"><div><dt>Decision needed</dt><dd>EDIT: what must be approved?</dd></div><div><dt>Recommendation</dt><dd>EDIT: what do you propose?</dd></div><div><dt>Trade-off</dt><dd>EDIT: what gets harder or worse?</dd></div></dl>
+  </section>
+  <section id="current-state" data-comment-section>
+    <h2>Current flow</h2>
+    <p>Describe the real process and its friction in text; this remains understandable if the diagram does not render.</p>
+    <div class="flow" role="img" aria-label="Current flow: request arrives, is manually reviewed, and waits for a decision"><span>Request arrives</span><b aria-hidden="true">→</b><span>Manual review</span><b aria-hidden="true">→</b><span>Decision waits</span></div>
+  </section>
+  <section id="proposed-state" data-comment-section>
+    <h2>Proposed flow</h2>
+    <p>Explain the changed steps, owner, and failure path in plain language.</p>
+    <div class="flow proposed" role="img" aria-label="Proposed flow: request is triaged, routed to an owner, then resolved with a recorded decision"><span>Triage request</span><b aria-hidden="true">→</b><span>Route to owner</span><b aria-hidden="true">→</b><span>Record outcome</span></div>
+  </section>
+  <section id="decisions" data-comment-section>
+    <div data-review-copy>
+    <h2>Decision log</h2>
+    <p>Server-persisted in <code>proposal-decisions</code> when you explicitly record a decision. This site has no authentication; anyone with access can read and write it.</p>
+    </div>
+    <form id="decision-form"><label for="decision-text">Record a decision</label><textarea id="decision-text" required maxlength="2000" placeholder="What was decided, by whom, and when?"></textarea><button type="submit">Save decision</button><p id="decision-status" role="status" aria-live="polite">No decisions loaded.</p></form>
+    <ol id="decision-list" class="decision-list"></ol>
+  </section>
+  <section id="review" data-comment-section>
+    <div data-review-copy>
+    <h2>Review comments</h2>
+    <p>Comments and resolved state are server-persisted in <code>proposal-comments</code> after you explicitly add one. Text selection is anchored to this proposal; if edits make it ambiguous, the comment is marked moved or orphaned instead of attaching elsewhere.</p>
+    </div>
+    <div class="review-controls"><button id="comment-selection" type="button">Comment on selection</button></div>
+    <div class="review-controls">
+      <label for="comment-section-target">Or choose a section</label>
+      <select id="comment-section-target"><option value="summary">At a glance</option><option value="current-state">Current flow</option><option value="proposed-state">Proposed flow</option><option value="decisions">Decision log</option><option value="review">Review comments</option></select>
+      <button id="comment-section" type="button">Comment on section</button>
+    </div>
+    <form id="comment-form" hidden><label for="comment-text">Comment <span id="anchor-preview"></span></label><textarea id="comment-text" required maxlength="2000"></textarea><button type="submit">Save comment</button><button id="cancel-comment" type="button">Cancel</button></form>
+    <p id="review-status" role="status" aria-live="polite">Comments have not been loaded.</p>
+    <ol id="comment-list" class="comment-list"></ol>
+  </section>
+</main>
+<footer>Editable starter · Replace examples, retain stable section IDs, and verify anchors after revisions.</footer>
+<script src="/shared.js"></script>
+<script src="review.js"></script>
+</body>
+</html>

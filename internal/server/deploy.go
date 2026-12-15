@@ -2,7 +2,9 @@ package server
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +26,43 @@ const (
 	maxFileSize   = 128 << 20
 )
 
+func parseProvenance(raw string) (*deployProvenance, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	if len(raw) > 4096 {
+		return nil, fmt.Errorf("provenance header too large")
+	}
+	var fields map[string]json.RawMessage
+	dec := json.NewDecoder(bytes.NewBufferString(raw))
+	if err := dec.Decode(&fields); err != nil || len(fields) != 5 {
+		return nil, fmt.Errorf("invalid provenance")
+	}
+	for _, key := range []string{"directory", "repository", "commit", "dirty", "untracked"} {
+		if _, ok := fields[key]; !ok {
+			return nil, fmt.Errorf("invalid provenance")
+		}
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return nil, fmt.Errorf("invalid provenance")
+	}
+	for _, key := range []string{"directory", "repository", "commit", "dirty", "untracked"} {
+		if bytes.Equal(bytes.TrimSpace(fields[key]), []byte("null")) {
+			return nil, fmt.Errorf("invalid provenance: %s must not be null", key)
+		}
+	}
+	var p deployProvenance
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return nil, fmt.Errorf("invalid provenance")
+	}
+	for _, value := range []string{p.Directory, p.Repository, p.Commit} {
+		if len(value) > 1024 || strings.IndexFunc(value, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+			return nil, fmt.Errorf("invalid provenance")
+		}
+	}
+	return &p, nil
+}
+
 func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	site := r.URL.Query().Get("site")
 	if site == "" {
@@ -33,6 +73,13 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deployer := sanitizeDeployer(r.Header.Get("X-Shared-Deployer"))
+	provenance, err := parseProvenance(r.Header.Get("X-Shared-Provenance"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
 
 	// Optimistic concurrency: a client that knows which version it is
 	// replacing sends it in X-Shared-Prev-Version; if the site has moved on
@@ -40,7 +87,11 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	// warn before overwriting. Clients that send no version (curl, older
 	// CLIs) are not checked.
 	if prev := r.Header.Get("X-Shared-Prev-Version"); prev != "" && r.Header.Get("X-Shared-Force") != "1" {
-		if cur := s.meta.current(site); cur != nil && prev != strconv.FormatInt(cur.Seq, 10) {
+		cur := s.meta.current(site)
+		if cur == nil {
+			cur = &deployRecord{}
+		}
+		if prev != strconv.FormatInt(cur.Seq, 10) {
 			writeJSON(w, http.StatusConflict, map[string]any{
 				"error":    "version conflict",
 				"version":  cur.Seq,
@@ -106,15 +157,19 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	seq := s.meta.record(site, deployer, "deploy")
+	seq := s.meta.record(site, deployer, "deploy", provenance)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"site":    site,
-		"url":     s.siteURL(site),
-		"version": seq,
+		"site":       site,
+		"url":        s.siteURL(site),
+		"version":    seq,
+		"provenance": provenance,
+		"current":    s.meta.current(site),
 	})
 }
 
 func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
 	site := r.URL.Query().Get("site")
 	if site == "" {
 		site = r.Header.Get("X-Shared-Site")
@@ -162,6 +217,7 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 		"site":    site,
 		"url":     s.siteURL(site),
 		"version": seq,
+		"current": s.meta.current(site),
 	})
 }
 
@@ -189,6 +245,8 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteSite(w http.ResponseWriter, r *http.Request) {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
 	name := r.PathValue("name")
 	if !validSite(name) {
 		writeErr(w, http.StatusBadRequest, "invalid site name")
@@ -396,25 +454,39 @@ func extractTarball(r io.Reader, root string) error {
 // stops describing how clients reach the server; otherwise it is http plus the
 // port sharedd listens on (omitted when that is 80).
 func (s *Server) siteOrigin() (scheme, authority string) {
-	if s.PublicURL != "" {
-		return s.publicScheme, s.publicAuthority
-	}
-	authority = s.BaseHost
-	if _, p, err := net.SplitHostPort(s.Addr); err == nil && p != "" && p != "80" {
-		authority = net.JoinHostPort(s.BaseHost, p)
-	}
-	return "http", authority
+	u, _ := url.Parse(s.effectiveOrigin())
+	return u.Scheme, u.Host
 }
 
 // siteURL is the live address of a site, in whichever scheme the server runs.
 // It is the only place that composes a site URL, so deploy, rollback, the sites
 // listing and the CLI all state the same thing.
 func (s *Server) siteURL(site string) string {
-	scheme, authority := s.siteOrigin()
+	origin := s.effectiveOrigin()
 	if s.URLMode == URLModePath {
-		return scheme + "://" + authority + s.PathPrefix + "/" + site + "/"
+		return origin + s.PathPrefix + "/" + site + "/"
 	}
-	return scheme + "://" + site + "." + authority + "/"
+	u, _ := url.Parse(origin)
+	u.Host = site + "." + u.Host
+	return u.String() + "/"
+}
+
+func (s *Server) effectiveOrigin() string {
+	if s.PublicOrigin != "" {
+		return s.PublicOrigin
+	}
+	if s.PublicURL != "" {
+		return s.PublicURL
+	}
+	port := ""
+	if _, p, err := net.SplitHostPort(s.Addr); err == nil && p != "" && p != "80" {
+		port = p
+	}
+	host := s.BaseHost
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	}
+	return "http://" + host
 }
 
 func (s *Server) handleSites(w http.ResponseWriter, r *http.Request) {
