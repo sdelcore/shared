@@ -118,7 +118,7 @@ async function main() {
     SHARED_SERVER: '', SHARED_PROFILE: '',
     SHARED_DATA: path.join(temp, 'data'),
     SHARED_BASE_HOST: 'localhost', SHARED_URL_MODE: 'path', SHARED_PATH_PREFIX: '/s',
-    SHARED_PUBLIC_ORIGIN: '', OPENAI_BASE_URL: '', OPENAI_API_KEY: '',
+    SHARED_PUBLIC_ORIGIN: '', SHARED_PUBLIC_URL: '', OPENAI_BASE_URL: '', OPENAI_API_KEY: '',
   };
   fs.mkdirSync(env.HOME, { recursive: true });
   const bin = path.join(temp, 'bin');

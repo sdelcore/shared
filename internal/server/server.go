@@ -2,7 +2,9 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,8 @@ type Server struct {
 	URLMode                 string
 	PathPrefix              string
 	PublicOrigin            string
+	// PublicURL preserves the established SHARED_PUBLIC_URL configuration API.
+	PublicURL string
 
 	mutationMu sync.Mutex
 	store      *store.Store
@@ -27,7 +31,14 @@ type Server struct {
 	ai         *limiter
 }
 
-func New(addr, dataDir, baseHost string, keepVersions int, urlMode, pathPrefix string) (*Server, error) {
+func New(addr, dataDir, baseHost string, keepVersions int, urlMode, pathPrefix string, publicURLs ...string) (*Server, error) {
+	if len(publicURLs) > 1 {
+		return nil, fmt.Errorf("at most one public URL may be configured")
+	}
+	publicURL := ""
+	if len(publicURLs) == 1 {
+		publicURL = publicURLs[0]
+	}
 	mode, err := normalizeURLMode(urlMode)
 	if err != nil {
 		return nil, err
@@ -35,6 +46,29 @@ func New(addr, dataDir, baseHost string, keepVersions int, urlMode, pathPrefix s
 	prefix, err := normalizePathPrefix(pathPrefix)
 	if err != nil {
 		return nil, err
+	}
+	public, err := normalizePublicURL(publicURL)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := validatePublicOrigin(public, mode); err != nil {
+		return nil, err
+	}
+	if public != "" {
+		u, err := neturl.Parse(public)
+		if err != nil {
+			return nil, fmt.Errorf("invalid public URL %q: %v", public, err)
+		}
+		// The host header a proxied request carries is the public host, and the
+		// site is read from it in subdomain mode, so the two cannot disagree.
+		if baseHost == "" {
+			baseHost = u.Hostname()
+		} else if !strings.EqualFold(baseHost, u.Hostname()) {
+			return nil, fmt.Errorf("SHARED_BASE_HOST %q does not match the public URL host %q; set them to the same host", baseHost, u.Hostname())
+		}
+	}
+	if baseHost == "" {
+		baseHost = "localhost"
 	}
 	for _, dir := range []string{filepath.Join(dataDir, "sites"), filepath.Join(dataDir, "uploads"), filepath.Join(dataDir, "versions")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -56,6 +90,7 @@ func New(addr, dataDir, baseHost string, keepVersions int, urlMode, pathPrefix s
 		KeepVersions: keepVersions,
 		URLMode:      mode,
 		PathPrefix:   prefix,
+		PublicURL:    public,
 		store:        st,
 		meta:         meta,
 		hub:          NewHub(),
@@ -95,6 +130,9 @@ func (s *Server) SetPublicOrigin(origin string) error {
 	validated, err := validatePublicOrigin(origin, s.URLMode)
 	if err != nil {
 		return err
+	}
+	if validated != "" && s.PublicURL != "" && !strings.EqualFold(validated, s.PublicURL) {
+		return fmt.Errorf("SHARED_PUBLIC_URL and SHARED_PUBLIC_ORIGIN must identify the same origin")
 	}
 	s.PublicOrigin = validated
 	return nil

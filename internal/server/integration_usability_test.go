@@ -8,6 +8,27 @@ import (
 	"testing"
 )
 
+func TestLegacyPublicURLAndOriginCompatibility(t *testing.T) {
+	s, err := New(":8787", t.TempDir(), "", 3, URLModePath, "/s", "https://public.example/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPublicOrigin(""); err != nil || s.effectiveOrigin() != "https://public.example" {
+		t.Fatalf("empty origin lost legacy public URL: %v %q", err, s.effectiveOrigin())
+	}
+	if err := s.SetPublicOrigin("https://other.example"); err == nil {
+		t.Fatal("accepted conflicting public URL and origin")
+	}
+	if err := s.SetPublicOrigin("https://public.example"); err != nil {
+		t.Fatal(err)
+	}
+	rr := serve(s, "GET", "/api/info", "public.example")
+	var info map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &info); err != nil || info["publicOrigin"] != "https://public.example" {
+		t.Fatalf("legacy URL diagnostics: %v %s", err, rr.Body.String())
+	}
+}
+
 func TestPublicOriginIsAlsoAPlatformHost(t *testing.T) {
 	s := testServer(t, URLModeSubdomain, "")
 	if err := s.SetPublicOrigin("https://outside.example:8443"); err != nil {
