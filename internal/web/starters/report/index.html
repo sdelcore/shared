@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Research brief — edit this title</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="masthead"><span>FIELD NOTE / RESEARCH BRIEF</span><span>EDIT: DATE · OWNER</span></header>
+  <main>
+    <p class="eyebrow">DECISION BRIEF <span class="status">DRAFT — NOT VERIFIED</span></p>
+    <h1>Put the answer in this sentence.</h1>
+    <p class="lede">In two or three sentences, say what the evidence supports, who should care, and what action follows. Replace every prompt before sharing.</p>
+    <section aria-labelledby="claim-title">
+      <h2 id="claim-title">The claim</h2>
+      <p>State the narrowest useful conclusion. Distinguish what is observed from what is inferred, and name the main limitation before the reader has to look for it.</p>
+    </section>
+    <section aria-labelledby="evidence-title">
+      <h2 id="evidence-title">Evidence and confidence</h2>
+      <p><strong>Observed:</strong> Add the result, its date, and the method or source that supports it.</p>
+      <p><strong>Confidence:</strong> Mark this claim verified, provisional, or unknown. Explain what would change that assessment.</p>
+      <figure><div class="figure-placeholder" role="img" aria-label="Replace with a chart or diagram and include its values in nearby text">CHART / DIAGRAM PLACEHOLDER</div><figcaption>Caption: explain the takeaway and provide the chart's key values in text.</figcaption></figure>
+    </section>
+    <section aria-labelledby="action-title">
+      <h2 id="action-title">What happens next</h2>
+      <ul class="checklist">
+        <li><label><input type="checkbox" data-check="owner"> Confirm the decision owner and due date.</label></li>
+        <li><label><input type="checkbox" data-check="counterexample"> Check the strongest counterexample or alternative.</label></li>
+        <li><label><input type="checkbox" data-check="unknowns"> Record what remains unknown before acting.</label></li>
+      </ul>
+      <p class="local-note">Checklist state is local to this browser and is not saved to the server.</p>
+    </section>
+    <section aria-labelledby="sources-title">
+      <h2 id="sources-title">Sources</h2>
+      <ol><li><a href="#">Replace with a real, directly relevant source</a> — author or organization, date, and page/section.</li></ol>
+      <p>Do not leave placeholder links in a shared report. If evidence is internal, identify it accurately without inventing a public URL.</p>
+    </section>
+  </main>
+  <footer>Prepared for: EDIT AUDIENCE · Last checked: EDIT DATE</footer>
+<script>
+(function () {
+  const key = 'shared-report-checklist:' + location.pathname;
+  const controls = Array.from(document.querySelectorAll('[data-check]'));
+  const note = document.querySelector('.local-note');
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || '{}');
+    controls.forEach(control => { control.checked = saved && saved[control.dataset.check] === true; });
+  } catch (_) {
+    note.textContent = 'Browser storage is unavailable; this checklist will not survive reload. Nothing is saved to the server.';
+  }
+  controls.forEach(control => control.addEventListener('change', function () {
+    const saved = {};
+    controls.forEach(item => { saved[item.dataset.check] = item.checked; });
+    try {
+      localStorage.setItem(key, JSON.stringify(saved));
+    } catch (_) {
+      note.textContent = 'Could not save locally; this checklist will not survive reload. Nothing is saved to the server.';
+    }
+  }));
+})();
+</script>
+</body>
+</html>

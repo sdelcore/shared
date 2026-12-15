@@ -53,6 +53,7 @@
 
   .site-heading { display: flex; align-items: end; justify-content: space-between; gap: 1rem; margin-bottom: 1.25rem; }
   .site-heading h2 { margin-bottom: 0; }
+  .site-count { display: block; margin-top: .35rem; color: var(--faint); font-size: .8rem; letter-spacing: 0; text-transform: none; }
   .controls { display: flex; gap: .65rem; flex-wrap: wrap; }
   .controls input, .controls select {
     border: 1px solid var(--rule);
@@ -64,14 +65,14 @@
   }
   .controls input { width: 13rem; }
   .controls input:focus, .controls select:focus { outline: 2px solid var(--rust); outline-offset: 1px; }
-  .sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1px; background: var(--rule); border: 1px solid var(--rule); }
+  .sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 1px; background: var(--rule); border: 1px solid var(--rule); }
   .cell { position: relative; background: var(--paper); }
   .del {
     position: absolute;
     top: .7rem;
     right: .7rem;
-    width: 1.5rem;
-    height: 1.5rem;
+    width: 2rem;
+    height: 2rem;
     border: 1px solid var(--rule);
     background: var(--paper);
     color: var(--faint);
@@ -82,8 +83,10 @@
     opacity: 0;
     transition: opacity .15s ease, color .15s ease, border-color .15s ease;
   }
-  .cell:hover .del { opacity: 1; }
+  .cell:hover .del, .cell:focus-within .del { opacity: 1; }
   .del:hover { color: var(--rust); border-color: var(--rust); }
+  .del:focus-visible, .site:focus-visible { outline: 2px solid var(--rust); outline-offset: -3px; }
+  .del:disabled { cursor: wait; }
   .site {
     background: var(--paper);
     display: block;
@@ -93,18 +96,20 @@
     transition: background .15s ease;
   }
   .site:hover { background: #ece7db; }
-  .site .name { font-size: 1.45rem; font-style: italic; }
+  .site .name { font-size: 1.45rem; font-style: italic; overflow-wrap: anywhere; padding-right: 1.5rem; }
   .site .name::after { content: " →"; color: var(--rust); font-style: normal; font-size: 1rem; }
   .site .meta {
     margin-top: .4rem;
     font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-    font-size: .72rem;
+    font-size: .8rem;
     color: var(--faint);
+    overflow-wrap: anywhere;
   }
   .site .byline {
     margin-top: .65rem;
-    font-size: .78rem;
+    font-size: .85rem;
     color: var(--rust);
+    overflow-wrap: anywhere;
   }
 
   .empty {
@@ -142,7 +147,8 @@
     .site-heading { align-items: stretch; flex-direction: column; }
     .controls { display: grid; grid-template-columns: 1fr; }
     .controls input { width: 100%; }
-    .del { opacity: 1; }
+    .del { opacity: 1; width: 2.75rem; height: 2.75rem; }
+    .site .name { padding-right: 2.25rem; }
   }
 
   footer {
@@ -166,7 +172,7 @@
 
   <section>
     <div class="site-heading">
-      <h2>Sites</h2>
+      <h2>Sites <span id="site-count" class="site-count" role="status" aria-live="polite"></span></h2>
       <div class="controls">
         <input id="site-filter" type="search" placeholder="Filter sites or creators" aria-label="Filter sites or creators">
         <select id="site-sort" aria-label="Sort sites">
@@ -273,8 +279,10 @@ shared deploy ./mysite --name mysite
       del.type = 'button';
       del.textContent = '×';
       del.title = 'Delete ' + site.name;
+      del.setAttribute('aria-label', 'Delete ' + site.name + ' and all its data');
       del.addEventListener('click', function () {
         if (!confirm('Delete "' + site.name + '" and all its data? This cannot be undone.')) return;
+        del.disabled = true;
         fetch('/api/sites/' + encodeURIComponent(site.name), { method: 'DELETE' })
           .then(function (res) {
             if (!res.ok) throw new Error('delete failed (' + res.status + ')');
@@ -282,7 +290,8 @@ shared deploy ./mysite --name mysite
             allSites = allSites.filter(function (item) { return item.name !== site.name; });
             update();
           })
-          .catch(function (err) { alert(err.message); });
+          .catch(function (err) { alert(err.message); })
+          .finally(function () { del.disabled = false; });
       });
       cell.append(a, del);
       grid.append(cell);
@@ -302,6 +311,9 @@ shared deploy ./mysite --name mysite
       const field = sort.value === 'created' ? 'createdAt' : 'updatedAt';
       return Date.parse(b[field] || 0) - Date.parse(a[field] || 0) || a.name.localeCompare(b.name);
     });
+    document.getElementById('site-count').textContent = query
+      ? sites.length + ' of ' + allSites.length + ' sites'
+      : sites.length + (sites.length === 1 ? ' site' : ' sites');
     render(sites, Boolean(query));
   }
 
@@ -318,8 +330,11 @@ shared deploy ./mysite --name mysite
       update();
     })
     .catch(function (err) {
-      document.getElementById('sites').innerHTML =
-        '<div class="empty error">Could not load sites: ' + err.message + '</div>';
+      const error = document.createElement('div');
+      error.className = 'empty error';
+      error.setAttribute('role', 'alert');
+      error.textContent = 'Could not load sites: ' + err.message;
+      document.getElementById('sites').replaceChildren(error);
     });
 })();
 </script>

@@ -17,6 +17,10 @@
           vendorHash = "sha256-afwv9acPqI5YJJGdKJSiRzcVYFl+cAIwiQFxhbLQ3cI=";
           subPackages = [ "cmd/sharedd" "cmd/shared" ];
           ldflags = [ "-s" "-w" ];
+          nativeCheckInputs = [ pkgs.nodejs ];
+          preCheck = ''
+            node --test
+          '';
         };
         default = shared;
       });
@@ -46,6 +50,25 @@
               default = "localhost";
               example = "shared.example";
               description = "Base host for subdomain routing; sites live at <name>.<baseHost>.";
+            };
+
+            urlMode = lib.mkOption {
+              type = lib.types.enum [ "subdomain" "path" ];
+              default = "subdomain";
+              description = "Address sites by subdomain or by a path on one host.";
+            };
+
+            pathPrefix = lib.mkOption {
+              type = lib.types.str;
+              default = "/s";
+              description = "Site URL prefix when urlMode is path.";
+            };
+
+            publicOrigin = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              example = "https://shared.example.net";
+              description = "Canonical external HTTP(S) origin, including an optional port, with no path. Set this behind an HTTPS reverse proxy; forwarded headers are not trusted.";
             };
 
             aiModel = lib.mkOption {
@@ -79,7 +102,11 @@
                 SHARED_ADDR = ":${toString cfg.port}";
                 SHARED_DATA = "/var/lib/shared";
                 SHARED_BASE_HOST = cfg.baseHost;
+                SHARED_URL_MODE = cfg.urlMode;
+                SHARED_PATH_PREFIX = cfg.pathPrefix;
                 SHARED_AI_MODEL = cfg.aiModel;
+              } // lib.optionalAttrs (cfg.publicOrigin != null) {
+                SHARED_PUBLIC_ORIGIN = cfg.publicOrigin;
               };
 
               serviceConfig = {
@@ -109,7 +136,7 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ go gopls ];
+          packages = with pkgs; [ go gopls nodejs ];
         };
       });
     };

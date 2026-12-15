@@ -59,10 +59,11 @@
 <p id="greeting">Loading…</p>
 
 <form id="entry-form">
-  <input name="name" placeholder="Name" required>
-  <input name="message" placeholder="Leave a message" required>
+  <input name="name" aria-label="Name" placeholder="Name" required>
+  <input name="message" aria-label="Message" placeholder="Leave a message" required>
   <button type="submit">Sign</button>
 </form>
+<p id="entry-status" role="status" aria-live="polite"></p>
 
 <ul id="entries"></ul>
 <p id="empty" hidden>No entries yet — be the first.</p>
@@ -81,6 +82,8 @@
 const guestbook = shared.db.collection('guestbook');
 const list = document.getElementById('entries');
 const empty = document.getElementById('empty');
+const status = document.getElementById('entry-status');
+let subscription;
 
 function esc(s) {
   const d = document.createElement('div');
@@ -98,7 +101,12 @@ function render(docs) {
 }
 
 async function refresh() {
-  render(await guestbook.list());
+  try {
+    render(await guestbook.list());
+    status.textContent = '';
+  } catch (error) {
+    status.textContent = 'Could not load entries: ' + error.message;
+  }
 }
 
 async function main() {
@@ -112,19 +120,23 @@ async function main() {
   }
 
   await refresh();
-  guestbook.subscribe(() => refresh());
+  subscription = guestbook.subscribe({ onCreate: refresh, onUpdate: refresh, onDelete: refresh });
 }
 
 document.getElementById('entry-form').addEventListener('submit', async e => {
   e.preventDefault();
   const form = e.target;
-  await guestbook.create({
-    name: form.name.value.trim(),
-    message: form.message.value.trim(),
-    at: new Date().toISOString(),
-  });
-  form.message.value = '';
-  refresh();
+  try {
+    await guestbook.create({
+      name: form.elements.namedItem('name').value.trim(),
+      message: form.elements.namedItem('message').value.trim(),
+      at: new Date().toISOString(),
+    });
+    form.elements.namedItem('message').value = '';
+    await refresh();
+  } catch (error) {
+    status.textContent = 'Could not save entry: ' + error.message;
+  }
 });
 
 document.getElementById('ask-ai').addEventListener('click', async () => {
@@ -140,6 +152,7 @@ document.getElementById('ask-ai').addEventListener('click', async () => {
   }
 });
 
+window.addEventListener('beforeunload', () => { if (subscription) subscription.close(); });
 main();
 </script>
 </body>

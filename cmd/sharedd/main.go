@@ -35,6 +35,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := srv.SetPublicOrigin(os.Getenv("SHARED_PUBLIC_ORIGIN")); err != nil {
+		log.Fatal(err)
+	}
 	log.Printf("shared listening on %s (data: %s, url mode: %s)", addr, dataDir, srv.URLMode)
 	if srv.URLMode == server.URLModePath {
 		log.Printf("sites are served under the path prefix %s", srv.PathPrefix)

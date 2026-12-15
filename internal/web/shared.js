@@ -24,6 +24,39 @@
   }
 
   var BASE = basePath();
+  const NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+  function validName(value, kind) {
+    if (typeof value !== 'string' || !NAME_RE.test(value)) {
+      throw new TypeError(kind + ' must match /^[a-z0-9][a-z0-9-]{0,62}$/; for example, "posts" or "team-chat".');
+    }
+    return value;
+  }
+
+  function validDocumentID(id) {
+    if (typeof id !== 'string' || !id.trim()) throw new TypeError('document id must be a non-empty string, for example doc.id.');
+  }
+
+  function validateDocumentData(data, operation) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new TypeError('db collection ' + operation + ' expects a document object, e.g. { title: "hello" }.');
+    }
+  }
+
+  function validateHandlers(handlers) {
+    if (!handlers || typeof handlers !== 'object' || Array.isArray(handlers)) {
+      throw new TypeError('db.subscribe expects an object with optional onCreate, onUpdate, and onDelete functions; e.g. collection.subscribe({ onCreate: doc => render(doc) }).');
+    }
+    const names = ['onCreate', 'onUpdate', 'onDelete'];
+    Object.keys(handlers).forEach(function (key) {
+      if (!names.includes(key)) {
+        throw new TypeError('Unknown db.subscribe handler "' + key + '"; use onCreate, onUpdate, or onDelete, e.g. { onCreate: doc => render(doc) }.');
+      }
+      if (typeof handlers[key] !== 'function') {
+        throw new TypeError('db.subscribe ' + key + ' must be a function receiving a document, e.g. ' + key + ': doc => render(doc).');
+      }
+    });
+  }
 
   async function request(path, options) {
     const res = await fetch(BASE + path, options);
@@ -56,6 +89,7 @@
     const MAX_QUEUE = 100;
     let ws = null;
     let closed = false;
+    let retry = null;
     let everOpened = false;
     const queue = [];
 
@@ -69,6 +103,7 @@
       if (closed) return;
       ws = new WebSocket(url);
       ws.onopen = function () {
+        if (closed) return;
         flush();
         if (onOpen) onOpen(everOpened);
         everOpened = true;
@@ -76,13 +111,14 @@
       ws.onmessage = onMessage;
       ws.onclose = function () {
         ws = null;
-        if (!closed) setTimeout(connect, 1000);
+        if (!closed) retry = setTimeout(connect, 1000);
       };
     }
     connect();
 
     return {
       send(data) {
+        if (closed) return;
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(data);
         } else {
@@ -92,6 +128,7 @@
       },
       close() {
         closed = true;
+        if (retry !== null) clearTimeout(retry);
         queue.length = 0;
         if (ws) ws.close();
       },
@@ -100,9 +137,11 @@
 
   const db = {
     collection(name) {
+      validName(name, 'collection name');
       const base = '/api/db/' + encodeURIComponent(name);
       return {
         async create(data) {
+          validateDocumentData(data, 'create');
           return json('POST', base, data);
         },
         async list() {
@@ -110,19 +149,24 @@
           return body.docs || [];
         },
         async get(id) {
+          validDocumentID(id);
           return request(base + '/' + encodeURIComponent(id));
         },
         async update(id, data) {
+          validDocumentID(id);
+          validateDocumentData(data, 'update');
           return json('PUT', base + '/' + encodeURIComponent(id), data);
         },
         async delete(id) {
+          validDocumentID(id);
           return request(base + '/' + encodeURIComponent(id), { method: 'DELETE' });
         },
         subscribe(handlers) {
-          handlers = handlers || {};
+          validateHandlers(handlers);
           // Track id -> updatedAt so we can detect changes missed while the
           // socket was disconnected and replay them on reconnect.
           const snapshot = new Map();
+          let active = true;
 
           async function resync(isReconnect) {
             let docs;
@@ -131,9 +175,11 @@
             } catch (_) {
               return;
             }
+            if (!active) return;
             docs = (docs && docs.docs) || [];
             const seen = new Set();
             for (const doc of docs) {
+              if (!active) return;
               seen.add(doc.id);
               const prev = snapshot.get(doc.id);
               snapshot.set(doc.id, doc.updatedAt);
@@ -145,6 +191,7 @@
               }
             }
             for (const id of Array.from(snapshot.keys())) {
+              if (!active) return;
               if (seen.has(id)) continue;
               snapshot.delete(id);
               if (isReconnect && handlers.onDelete) handlers.onDelete({ id });
@@ -152,6 +199,7 @@
           }
 
           const sock = reconnectingSocket(wsURL(base + '/subscribe'), function (msg) {
+            if (!active) return;
             let event;
             try {
               event = JSON.parse(msg.data);
@@ -170,7 +218,7 @@
               if (handlers.onDelete) handlers.onDelete(doc);
             }
           }, resync);
-          return { close: sock.close };
+          return { close() { active = false; sock.close(); } };
         },
       };
     },
@@ -222,12 +270,32 @@
     return content;
   }
 
+  function validateAIOptions(opts, kind) {
+    if (opts === undefined) return {};
+    if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+      throw new TypeError(kind + ' options must be an object.');
+    }
+    return opts;
+  }
+
   const ai = {
     async chat(messages, opts) {
-      opts = opts || {};
+      opts = validateAIOptions(opts, 'ai.chat');
       if (typeof messages === 'string') {
+        if (!messages.trim()) throw new TypeError('ai.chat string must not be empty; use ai.chat("Hello").');
         messages = [{ role: 'user', content: messages }];
       }
+      if (!Array.isArray(messages) || messages.length === 0 || messages.some(function (message) {
+        return !message || typeof message !== 'object' || Array.isArray(message) ||
+          (message.role !== 'user' && message.role !== 'assistant') || typeof message.content !== 'string';
+      })) {
+        throw new TypeError('ai.chat expects a non-empty string or [{ role: "user"|"assistant", content: string }], plus optional opts as the second argument.');
+      }
+      if (opts.system !== undefined && typeof opts.system !== 'string') throw new TypeError('ai.chat opts.system must be a string.');
+      if (opts.model !== undefined && typeof opts.model !== 'string') throw new TypeError('ai.chat opts.model must be a string.');
+      if (opts.max_tokens !== undefined && (!Number.isInteger(opts.max_tokens) || opts.max_tokens <= 0)) throw new TypeError('ai.chat opts.max_tokens must be a positive integer.');
+      if (opts.stream !== undefined && typeof opts.stream !== 'boolean') throw new TypeError('ai.chat opts.stream must be a boolean.');
+      if (opts.onToken !== undefined && typeof opts.onToken !== 'function') throw new TypeError('ai.chat opts.onToken must be a function receiving each text token.');
       const body = { messages };
       if (opts.system) body.system = opts.system;
       if (opts.model) body.model = opts.model;
@@ -241,10 +309,14 @@
     },
     async image(prompt, opts) {
       if (prompt && typeof prompt === 'object') {
+        if (opts !== undefined) throw new TypeError('ai.image options-object overload takes one argument: ai.image({ prompt: "...", size: "1024x1024" }).');
         opts = prompt;
         prompt = opts.prompt;
       }
-      opts = opts || {};
+      opts = validateAIOptions(opts, 'ai.image');
+      if (typeof prompt !== 'string' || !prompt.trim()) throw new TypeError('ai.image expects a non-empty prompt string, e.g. ai.image("a red bicycle", { size: "1024x1024" }), or ai.image({ prompt: "a red bicycle" }).');
+      if (opts.model !== undefined && typeof opts.model !== 'string') throw new TypeError('ai.image opts.model must be a string.');
+      if (opts.size !== undefined && typeof opts.size !== 'string') throw new TypeError('ai.image opts.size must be a string.');
       const body = { prompt };
       if (opts.model) body.model = opts.model;
       if (opts.size) body.size = opts.size;
@@ -254,6 +326,7 @@
 
   const uploads = {
     async upload(file) {
+      if (!file || !['[object File]', '[object Blob]'].includes(Object.prototype.toString.call(file))) throw new TypeError('uploads.upload expects a File or Blob, e.g. fileInput.files[0].');
       const form = new FormData();
       form.append('file', file);
       return request('/api/uploads', { method: 'POST', body: form });
@@ -262,9 +335,13 @@
 
   const ws = {
     channel(name) {
-      const url = wsURL('/api/ws?channel=' + encodeURIComponent(name || 'default'));
+      if (name === undefined || name === null || name === '') name = 'default';
+      if (typeof name !== 'string') throw new TypeError('channel name must be a string, e.g. shared.ws.channel("lobby").');
+      const url = wsURL('/api/ws?channel=' + encodeURIComponent(name));
       const listeners = [];
+      let active = true;
       const sock = reconnectingSocket(url, function (msg) {
+        if (!active) return;
         let data;
         try {
           data = JSON.parse(msg.data);
@@ -273,19 +350,25 @@
         }
         listeners.forEach(function (fn) { fn(data); });
       });
-      return {
+      const channel = {
         send(obj) {
           sock.send(JSON.stringify(obj));
         },
         onMessage(fn) {
+          if (typeof fn !== 'function') throw new TypeError('ws.channel(...).onMessage expects a function, e.g. room.onMessage(message => render(message)).');
           listeners.push(fn);
         },
-        close: sock.close,
+        close() { active = false; listeners.length = 0; sock.close(); },
       };
+      Object.defineProperty(channel, 'onmessage', {
+        set() { throw new TypeError('Use room.onMessage(callback), not room.onmessage = callback.'); },
+      });
+      return channel;
     },
   };
 
   window.shared = {
+    version: '1',
     db,
     ai,
     uploads,
