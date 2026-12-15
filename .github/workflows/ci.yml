@@ -15,9 +15,16 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - run: go vet ./...
 
       - run: go test ./...
+
+      - name: SDK and starter contract tests
+        run: node --test
 
       - name: Cross-compile
         run: |

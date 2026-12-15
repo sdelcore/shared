@@ -1,185 +1,143 @@
 ---
 name: shared-sites
-description: Building and deploying static sites/apps on the self-hosted shared platform — its /shared.js client API (document DB, AI chat and images, uploads, websocket channels, identity) and the deploy/rollback flow.
+description: Build, verify, and deploy static sites and apps on the self-hosted Shared platform.
 ---
 
-# shared-sites
+# Shared Sites
 
-Build a site as plain static files (an `index.html` plus whatever assets), add
-`<script src="/shared.js"></script>`, and deploy the directory. The server gives
-every page a client API scoped to its own site automatically. There is no build
-step and no backend to write.
+**No authentication: trusted LAN/VPN only.** Anyone who can reach the server can
+read or write its sites. Site scoping is not a permission system; path-mode
+sites also share a browser origin. Keep credentials and private secrets out.
 
-Sites are addressed either as `http://<site>.<base-host>/` (subdomain mode) or as
-`http://<base-host><prefix>/<site>/` (path mode, for hosts that only route on the
-path — a Tailscale machine name, an IP, a proxy on one domain). The copy of this
-skill served by a running server states which one it uses in its last section,
-and `shared deploy` prints the exact URL: read one of those instead of composing
-an address.
+## Workflow
 
-**No auth.** Single user, trusted LAN only. Anyone who can reach the server can
-read and write every site's data. Do not expose it to the open internet, and do
-not put secrets in site data.
+1. Discover the target server and read its served skill (`/skill.md`) and SDK (`/shared.js`). The server's served contract is authoritative; compare its SDK version and skill hash when provided. Do not assume this source file is newer.
+2. Choose static HTML/CSS/JS unless persistence, realtime updates, uploads, identity, or AI are needed. Start from an existing site when appropriate; name the source directory and repository.
+3. Build a readable page: lead with the answer, audience, status, and next action. Use a comfortable 65-80 character body measure, clear hierarchy, sufficient label size/contrast, and real examples. Mark measurements, assumptions, and proposals distinctly.
+4. Verify locally first: syntax, links/assets, responsive layout, keyboard access, long text, empty/error states, and readability at mobile width and 200% zoom. Use `textContent` for untrusted text, not `innerHTML`.
+5. Before deploy, inspect exactly what will be replaced. A deploy replaces the complete remote site directory: remote files absent locally are removed. Use a new site name for a new deliverable unless replacement is intended. `--force` bypasses conflict protection and requires explicit user authorization; never use it just because a deploy was cancelled.
+6. Deploy only to the intended server. Use the exact URL printed by the server/CLI; do not guess host, scheme, path prefix, or compose URLs from examples. Report the URL, source location, and what was verified.
 
-## Client API (`/shared.js` → `window.shared`)
+## Server and CLI contract
 
-All calls are promise-based and scoped to the current site — by the host name in
-subdomain mode, by the URL path in path mode. Page markup is identical either
-way: `/shared.js` resolves the site itself, so `/api/...` reaches the right site
-without the page knowing which scheme is in use.
+The target server can use subdomain URLs (`http://<site>.<base-host>/`) or path URLs (`http://<base-host><prefix>/<site>/`). The server-served skill describes its mode; deploy output is authoritative for the exact URL. Load `<script src="/shared.js"></script>`; the SDK resolves API and websocket URLs for the current site in either mode.
 
-The served `/shared.js` is the source of truth for signatures, and it moves
-ahead of this file. Run `curl $SHARED_SERVER/shared.js` and read the function
-you are about to call. The callback-shaped APIs (`db.subscribe`, `ws.channel`)
-fail silently when called wrongly, so a mismatch looks like "the feature does
-not work" rather than an error.
+Use these commands with a current CLI/server; older installs may need updating:
 
-### shared.db
+- `shared doctor`: read-only report of selected server and selection source, reachability, URL mode, public origin, client/server version, skill hash, and configured feature availability. It must not make AI calls or create documents.
+- `shared server add <name> <url>` saves a profile; `shared server use <name>` selects it; `shared server list` shows profiles and the active target. Never silently switch servers.
+- `shared deploy <dir> --name <site> --dry-run` shows added, changed, and removed files and the full-replacement warning without writing remotely.
+- `shared init [dir] --template basic|report|proposal|dashboard --agent claude|pi|codex|agents` scaffolds the selected template/agent setup without overwriting existing files.
+- `shared skill install --agent claude|pi|codex|agents` installs the canonical skill for the selected agent targets.
 
-Per-collection JSON document store. Docs get server-managed `id`, `createdAt`,
-`updatedAt`.
+The read-only `/api/info` endpoint includes `skillHash` and `sdkVersion` for provenance without exposing secrets or calling AI. Feature flags describe configuration, not a successful upstream test; `images` means a default image model is configured. Never include credentials or secret configuration values in reports.
+
+Server selection is `--server`, `--profile`, `SHARED_SERVER`, nearest project
+`.shared/config.json`, active global profile, then localhost. Use
+`shared server set-project <profile-or-url>` to pin a project; `doctor` explains
+its selection. Skill installation accepts `--dir <skills-directory>` for an
+explicit destination and reports its source/hash. Existing installs are skipped
+unless replacement is explicitly requested.
+
+### Existing sites and recovery
+
+```sh
+shared list                 # deployed sites and their last deployer
+shared open mysite          # use the URL reported by the server
+shared versions mysite      # current deployment and retained prior versions
+shared rollback mysite      # restore the newest retained copy; reversible
+shared backup [file]        # download all server data as a gzipped tarball
+shared rm mysite            # permanently delete static files, DB, uploads, versions
+```
+
+Replacement deploys retain prior static versions (default 3,
+`SHARED_KEEP_VERSIONS`). They do not remove DB/uploads. A preview does not reserve
+the site: an intervening deployment can still cause a conflict. Do not bypass it
+without approval. A successful deploy saves source/version/recovery information
+under `.shared/`, but never commits or backs up the site's source repository.
+
+## SDK contract (`window.shared`)
+
+`shared.version` is `'1'`; editor declarations are served at `/shared.d.ts`. DB reads/writes, uploads, identity, and AI calls return promises; collection/channel/listener registration is synchronous. Invalid callback and identifier shapes throw synchronously before opening a socket. Async API validation rejects its promise.
+
+### Documents
+
+Collection names match `^[a-z0-9][a-z0-9-]{0,62}$`; examples: `posts`, `team-chat`.
+Documents have server-managed `id`, `createdAt`, and `updatedAt`. `list()` returns
+an array sorted by creation time.
 
 ```js
 const posts = shared.db.collection('posts');
-const doc = await posts.create({ title: 'hi' });   // POST → created doc
-const all = await posts.list();                     // array, sorted by createdAt
+const doc = await posts.create({ title: 'hi' });
+const all = await posts.list();
 const one = await posts.get(doc.id);
-await posts.update(doc.id, { title: 'yo' });        // PUT → updated doc
+await posts.update(doc.id, { title: 'updated' });
 await posts.delete(doc.id);
 
-const sub = posts.subscribe({
+const subscription = posts.subscribe({
   onCreate(doc) {},
   onUpdate(doc) {},
   onDelete(doc) {},
 });
-sub.close();   // stop listening
+subscription.close();
 ```
 
-`subscribe` takes a handlers object, **not** a callback. A bare function is
-accepted and then never fires, which is the most common way to ship a dead
-realtime UI here. Each handler receives the document itself, so there is no
-event wrapper and no `e.type` / `e.doc`. `subscribe` returns `{ close }`, not an
-unsubscribe function. The socket auto-reconnects (1s backoff) and replays what
-was missed through the same handlers; `onDelete` receives `{ id }` on that
-replay and the full doc live.
+`subscribe` requires an object with optional `onCreate`, `onUpdate`, and `onDelete` functions; a bare callback is invalid. Handlers receive a document directly, not an event wrapper. It returns `{ close() }`, not an unsubscribe function. The socket reconnects and replays missed changes: replayed deletes contain `{ id }`, while live delete notifications contain the deleted document. Closing prevents further retries and callbacks.
 
-### shared.ai
-
-Proxy to an OpenAI-compatible chat API; the key stays on the server.
+### Channels
 
 ```js
-// chat(messages, opts) — two positional args. A string is wrapped for you.
-const reply = await shared.ai.chat('Summarize: ...');
-const reply2 = await shared.ai.chat(
-  [{ role: 'user', content: 'hi' }],
-  { system: 'Be terse.', model: 'some-model', max_tokens: 256 },
-);
-
-// streaming — prefer it for anything long, and required for models that only
-// support streaming. Still resolves to the full text at the end.
-const full = await shared.ai.chat(q, { stream: true, onToken: t => out.append(t) });
-
-// image generation — the PNG is saved to this site's uploads and the URL is
-// permanent.
-const { url } = await shared.ai.image('a red bicycle', { size: '1024x1024' });
-```
-
-Do not pass a single options object as the first argument to `chat`.
-`{ messages, system }` is sent as the message list and the call fails. Message
-roles must be `user` or `assistant`; put the system prompt in `opts.system`.
-
-Server-side configuration, all environment variables on `sharedd`:
-
-| Variable | Effect |
-|---|---|
-| `OPENAI_BASE_URL`, `OPENAI_API_KEY` | required; both AI endpoints 503 without them |
-| `SHARED_AI_MODEL` | default chat model |
-| `SHARED_AI_IMAGE_MODEL` | default image model; `ai.image` 503s until it is set or `model` is passed |
-| `SHARED_AI_RATE` | AI requests per minute per site (default 30, burst 10, 0 disables) |
-
-Do not hardcode model names in site code unless the user wants a per-call
-override. A model the gateway does not serve fails with a 400 at request time.
-Over the rate limit the call fails with 429, which is the server refusing, not
-a bug in the site.
-
-### shared.uploads
-
-```js
-const { url } = await shared.uploads.upload(fileInput.files[0]);
-img.src = url;   // served from /uploads/<site>/<rand>-<name>
-```
-
-### shared.ws
-
-Per-site broadcast channels. A message is relayed to every *other* member of the
-same channel — not echoed back to the sender.
-
-```js
-const room = shared.ws.channel('lobby');   // default channel: 'default'
-room.onMessage(msg => console.log(msg));    // JSON-parsed, or raw string
-room.send({ hello: 'all' });                // objects are JSON-stringified
+const room = shared.ws.channel('lobby'); // omitted name selects "default"
+room.onMessage(message => console.log(message));
+room.send({ hello: 'all' });
 room.close();
 ```
 
-`onMessage` is a method; `room.onmessage = fn` does nothing. Call it more than
-once to register several listeners, and every listener gets each message. Sends
-issued before the socket is open are dropped (there is no send queue), so send
-after `onMessage` starts firing. The channel auto-reconnects on close.
+Channel names are strings and can contain punctuation; omitted or empty names use `default`. `onMessage` must be a function; call repeatedly to register multiple listeners. Messages are JSON-parsed when possible, otherwise delivered as strings. Messages sent before the connection opens are queued (up to 100; oldest is discarded when full) and flushed on open. The server broadcasts to other members, not back to the sender. Close stops reconnection and callbacks.
 
-### shared.identity
+### AI
+
+Chat uses two positional arguments. Strings are shorthand for one user message; array roles are `user` or `assistant`, with string `content`. Put system instructions in `opts.system`, not in the messages array.
 
 ```js
-const me = await shared.identity();   // { email, name }
+const answer = await shared.ai.chat('Summarize this.');
+const result = await shared.ai.chat(
+  [{ role: 'user', content: 'Hello' }],
+  { system: 'Be concise.', max_tokens: 256 },
+);
+const streamed = await shared.ai.chat('Explain this', {
+  stream: true,
+  onToken: token => output.append(token),
+});
 ```
 
-## Deploy flow
+Image accepts either a prompt and options, or one options object containing `prompt`:
 
-```sh
-shared init [dir]              # scaffold index.html + this skill (skips existing)
-shared deploy <dir> --name mysite
+```js
+const { url } = await shared.ai.image('a red bicycle', { size: '1024x1024' });
+const other = await shared.ai.image({ prompt: 'a blue bicycle', model: 'image-model' });
 ```
 
-Deploy packs the directory (dotfiles and `node_modules` excluded) into a gzipped
-tarball and POSTs it. The site goes live immediately at
-`http://<name>.<base-host><port>/` — e.g. `http://mysite.localhost:8787/`.
-`--name` defaults to the lowercased directory base name; `--server` overrides
-the target (default `http://localhost:8787`, or `$SHARED_SERVER`). The base host
-lists every deployed site on its homepage.
+AI requires server-side `OPENAI_BASE_URL` and `OPENAI_API_KEY`; missing values
+produce 503. `SHARED_AI_MODEL` selects chat's default. Images need
+`SHARED_AI_IMAGE_MODEL` or an intentional per-call `model` override.
+`SHARED_AI_RATE` defaults to 30 requests/minute per site with a burst of 10;
+0 disables the limiter and exceeding it produces 429. Model availability is
+server-specific: do not hardcode model names unless the override is intentional.
+A failed generation is not by itself evidence that the page is broken.
 
-Deploys are attributed (git email if configured, plus `user@hostname`) and
-guarded against overwriting someone else's deploy: if the site changed since
-your last deploy, the CLI asks before overwriting. Non-interactive runs get
-"deploy cancelled" — re-run with `--force` if overwriting is intended.
+### Uploads and identity
 
-Data is scoped strictly to the requesting site — the first label of the Host in
-subdomain mode, the segment under the path prefix in path mode — so one site
-cannot reach another's db/uploads/ws. Site names must match
-`^[a-z0-9][a-z0-9-]{0,62}$`.
-
-## Managing sites
-
-```sh
-shared list                # deployed sites with size, views, last deployer
-shared open mysite         # print + open the site URL
-shared versions mysite     # saved prior deploys, newest first
-shared rollback mysite     # swap in the newest version (reversible)
-shared rm mysite           # delete the site, its db, uploads, and versions
-shared backup [file]       # download a gzipped tarball of all server data
+```js
+const { url } = await shared.uploads.upload(fileInput.files[0]);
+image.src = url;
+const me = await shared.identity(); // { email, name }
 ```
 
-Each replacement deploy keeps the previous copy as a version (default 3 per
-site, `SHARED_KEEP_VERSIONS`); rollback restores the newest and keeps the
-current as a new version, so it is reversible.
+Uploads return a site-scoped URL. Do not store secrets in site data; anyone who can reach an unauthenticated Shared server can read and write its sites.
 
-## Tips
+## Safe verification
 
-- Keep the site static and let `shared.db`/`ai`/`uploads`/`ws` be the backend.
-- Build the whole feature client-side; there is no server code to add.
-- Use `subscribe` for live UIs instead of polling.
-- Smoke-test a platform call against the real server before blaming the site:
-  append `/api/db/<collection>` to the URL `shared deploy` printed and POST to it
-  (`curl -X POST <site-url>api/db/<collection> -H 'Content-Type:
-  application/json' -d '{}'`), and the same for `/api/ai/chat`.
-- This file is served by the running server at `/skill.md`. Fetch it from there
-  to match the deployed version: `curl $SHARED_SERVER/skill.md`. Its final
-  section names the URL scheme that server actually uses.
+- Start with read-only checks: inspect served contracts, page links/assets, browser layout, and server reachability. Stubbed browser tests do not prove live persistence, routing, or reconnect behavior.
+- For DB, upload, websocket, or AI behavior, use a disposable site/data set only when the user authorizes it. AI generation may incur cost; do not call it just to test reachability. Never POST test documents to a live user's collection as a smoke test.
+- Report the boundary of verification (static, mocked, or live) and any disposable data cleanup. Do not expose credentials or server configuration secrets.

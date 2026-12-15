@@ -3,6 +3,7 @@ package server
 import (
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -27,7 +28,23 @@ func (s *Server) siteFromRequest(r *http.Request) string {
 	if s.URLMode == URLModePath {
 		return ""
 	}
-	return siteFromHost(r.Host, s.BaseHost)
+	return s.siteFromHost(r.Host)
+}
+
+// The external origin is also a platform host, even when a proxy uses a
+// different internal BaseHost. Keep legacy LAN addressing available as well.
+func (s *Server) siteFromHost(host string) string {
+	if s.PublicOrigin != "" {
+		u, _ := url.Parse(s.PublicOrigin)
+		name := host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			name = h
+		}
+		if strings.EqualFold(strings.TrimSuffix(name, "."), strings.TrimSuffix(u.Hostname(), ".")) {
+			return ""
+		}
+	}
+	return siteFromHost(host, s.BaseHost)
 }
 
 func siteFromHost(host, baseHost string) string {
@@ -116,9 +133,14 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, target, info.ModTime(), f)
 }
 
-// handleSharedJS serves the client SDK with the live URL mode injected, so a
-// page written once works under either scheme: in path mode the SDK resolves
-// the site from the page's own path prefix, in subdomain mode from the host.
+func (s *Server) handleSharedTypes(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Write(web.SharedTypes)
+}
+
+// handleSharedJS injects live routing configuration; only SDK calls, not raw
+// host-absolute fetches, automatically resolve against the current site prefix.
 func (s *Server) handleSharedJS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
