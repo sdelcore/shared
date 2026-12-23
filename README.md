@@ -1,24 +1,18 @@
 # shared
 
-One small Go server that hosts many static sites — subdomain per site, or path
-per site when the host cannot do wildcard names — a whole-site replacement deploy flow, and
-a batteries-included client-side JS API — a document DB with realtime
-subscriptions, an AI chat proxy, file uploads, websocket channels, and identity.
-Drop a `<script src="/shared.js">` into any page and go.
+A Go server for static sites, addressed by subdomain or path. Deploys replace
+the whole site. The client API provides a document DB with realtime
+subscriptions, AI chat proxy, uploads, websocket channels, and identity. Add
+`<script src="/shared.js">` to a page.
 
 **No auth. Single user, trusted network only.** Anyone who can reach the port
-can read and write everything. Run it on your LAN or behind a VPN, not the
-open internet.
+can read or write everything. Use a LAN or VPN, never the open internet.
 
 ## Attribution
 
-This project is a self-hosted reimplementation of the ideas behind
-[Quick](https://shopify.engineering/quick), Shopify's internal hosting platform
-that "lets anyone at Shopify ship a site in seconds." The architecture
-(deliberately simple single-server hosting, FTP-style deploys, a fixed client
-API with db/ai/uploads/websockets/identity, no permissions by design) comes
-from their engineering write-up; this codebase is an independent from-scratch
-implementation for personal use, and is not affiliated with Shopify.
+Inspired by Shopify's [Quick](https://shopify.engineering/quick), this
+independent project follows single-server hosting, FTP-style deploys, fixed
+client API, and no-permissions design. It is not affiliated with Shopify.
 
 ## Quickstart (NixOS)
 
@@ -36,26 +30,22 @@ bin/shared deploy examples/hello --name hello
 xdg-open http://hello.localhost:8787
 ```
 
-The homepage at `http://localhost:8787` lists all deployed sites, each with its
-on-disk size and last-updated time. Each site card also has a `×` button that
-deletes the site and all its data (same as `shared rm`).
+The homepage at `http://localhost:8787` lists sites, sizes, and update times.
+Its `×` button deletes a site and all its data.
 
 ## Install
 
-Two parts: `sharedd`, the server you host on one Linux box on your network,
-and `shared`, the CLI you run from any machine to deploy to it. The server
-only ships for Linux; the CLI ships for Linux and Windows.
+`sharedd` runs on Linux. The `shared` CLI ships for Linux and Windows.
 
 ### Hosting the server
 
-**NixOS / Nix.** The flake packages both binaries:
+**NixOS / Nix.** The flake packages both binaries. Install them with Nix, or
+use the NixOS module instead to run a hardened `sharedd` service with state in
+`/var/lib/shared`:
 
 ```sh
 nix profile install github:sdelcore/shared
 ```
-
-On NixOS, use the bundled module instead — it runs `sharedd` as a hardened
-systemd service with state in `/var/lib/shared`:
 
 ```nix
 {
@@ -85,15 +75,15 @@ tar -xzf shared_*_linux_amd64.tar.gz
 sudo install -m 0755 sharedd shared /usr/local/bin/
 ```
 
-Or build from source. This needs Go 1.24+, which is newer than what Ubuntu
-24.04's apt ships — install it from [go.dev/dl](https://go.dev/dl/):
+Or build from source with Go 1.24+, newer than Ubuntu 24.04's apt package.
+Install Go from [go.dev/dl](https://go.dev/dl/):
 
 ```sh
 CGO_ENABLED=0 go install github.com/sdelcore/shared/cmd/...@latest
 ```
 
-The binaries are pure Go and fully static; nothing else is required. To run
-the server under systemd, drop this in `/etc/systemd/system/shared.service`:
+The pure-Go binaries are static. To run the server under systemd, put this in
+`/etc/systemd/system/shared.service`:
 
 ```ini
 [Unit]
@@ -123,16 +113,17 @@ sudo systemctl enable --now shared
 
 ### Installing the CLI
 
-Any machine on the network can deploy to the server; point the CLI at it with
-`--server` or `$SHARED_SERVER` (default `http://localhost:8787`).
+Select a server with `--server` or `$SHARED_SERVER` (default
+`http://localhost:8787`).
 
-**Linux / macOS.** The linux release tarball above includes the CLI, or:
+**Linux / macOS.** Install with Go. Linux users can also use the release
+tarball above:
 
 ```sh
 go install github.com/sdelcore/shared/cmd/shared@latest
 ```
 
-**Windows** (CLI only — the server is not supported on Windows). Download
+**Windows** (CLI only; the server does not support Windows). Download
 `shared_<version>_windows_amd64.zip` (or `arm64`) from the
 [releases page](https://github.com/sdelcore/shared/releases), unzip
 `shared.exe` somewhere on `PATH`, and set the server once:
@@ -142,10 +133,8 @@ setx SHARED_SERVER http://shared.example
 shared list
 ```
 
-**Or let your agent do it.** The repo ships an
-[install-shared-cli](skills/install-shared-cli/SKILL.md) agent skill that
-picks the right method for the current OS. A running server serves it, so no
-clone is needed:
+**Agent install.** The [install-shared-cli](skills/install-shared-cli/SKILL.md)
+skill picks an OS-specific method and is served by the running server:
 
 ```sh
 # Claude Code
@@ -156,9 +145,8 @@ curl -sfo ~/.claude/skills/install-shared-cli/SKILL.md \
 
 ## CLI
 
-The `shared` binary talks to the server over HTTP. Use a named server profile
-or pass `--server`; `shared doctor` shows exactly which target was selected.
-No diagnostic command generates AI requests or writes test documents.
+The CLI uses HTTP. `shared doctor` shows the selected target and makes no AI
+requests or test writes.
 
 ```sh
 shared server add lan http://shared.example
@@ -181,43 +169,31 @@ shared rm NAME                    # delete a site and all its data
 shared backup [file]              # download a gzipped tarball of all server data
 ```
 
-Server selection is explicit `--server`, explicit `--profile`, `$SHARED_SERVER`,
-the nearest project `.shared/config.json`, the active global profile, then
-`http://localhost:8787`. An invalid configured target is an error, not permission
-to silently deploy somewhere else. Every network command accepts `--server`
-and `--profile`; `server set-project` records a project target. Profile settings
-live in the platform user configuration directory under `shared/config.json`.
-
-**Deploy replaces, it does not merge.** Remote static files missing from the
-local package are removed. Database documents and uploads are separate and
-survive a replacement. Preview before replacing a site, particularly from a
-new checkout. `--dry-run` hashes the same packaged bytes that a deploy would
-send, reads the remote manifest, and does not deploy or update local deploy
-state. Ordinary deploys print a replacement/removal notice to stderr while
-preserving the URL on stdout. Use `--force` only after explicitly deciding to
-overwrite a conflicting deployment; do not use it as automatic error recovery.
-
-A successful deployment records source-directory and Git provenance, reports
-its deployment version and rollback command, and saves a local receipt under
-`.shared/`. This does not commit or back up your source. Review untracked/dirty
-source and commit it through your normal workflow before treating a deliverable
-as safely stored. Repository provenance is a local path, never a credential-
-bearing Git remote URL.
-
-`shared init` skips existing files. `--template` chooses `basic`, `report`,
-`proposal`, or `dashboard`; the last three are editable plain-static starting
-points, not a framework or a build step. The proposal includes selected-text
-comments, explicit moved-anchor states, and separately stored decisions. The
-report's checklist is labeled browser-local; dashboard values are explicitly
-examples until replaced with your measurements.
-
-`--agent` chooses `claude`, `pi`, `codex`, or the shared `agents` convention for
-both scaffolded and globally installed skills. Existing skill files are not
-overwritten unless `skill install --force` is explicit. Installs report their
-source and content hash so `doctor` can identify a stale or built-in copy.
-`shared backup` defaults to `shared-backup-<yyyymmdd-hhmmss>.tar.gz` in the
-current directory. See [verification](docs/verification.md) for proportional,
-safe checks and a readable-page acceptance checklist.
+- Targets resolve in this order: `--server`, `--profile`, `$SHARED_SERVER`,
+  nearest `.shared/config.json`, active global profile, then
+  `http://localhost:8787`. Invalid configured targets error. Network commands
+  accept both flags; `server set-project` saves a project target. Profiles live
+  under `shared/config.json` in the platform user config directory.
+- **Deploy replaces, not merges.** Deploy deletes remote static files absent
+  from the local package; DB documents and uploads survive. Preview first,
+  especially from a new checkout. `--dry-run` hashes the bytes deploy would
+  send, reads the remote manifest, and updates neither server nor local state.
+  Normal deploys print replacement notices to stderr and the URL to stdout. Use
+  `--force` only to knowingly overwrite a conflict, never for automatic recovery.
+- Successful deploys record source and Git provenance, print the version and
+  rollback command, and save a receipt under `.shared/`. They do not commit or
+  back up source. Review and commit dirty or untracked files normally. Provenance
+  uses a local path, never a credential-bearing Git remote URL.
+- `shared init` skips existing files. `--template` selects `basic`, `report`,
+  `proposal`, or `dashboard`; the last three are editable static starters, not
+  a framework or build step. Proposals include selected-text comments,
+  moved-anchor states, and separate decisions. Reports label checklists
+  browser-local; dashboards mark values as examples.
+- `--agent` selects `claude`, `pi`, `codex`, or `agents` for scaffolded and
+  global skills. Installs preserve existing skills unless passed
+  `skill install --force`; they report source and hash for `doctor`.
+  `shared backup` defaults to `shared-backup-<yyyymmdd-hhmmss>.tar.gz` in the
+  current directory. See [verification](docs/verification.md) for safe checks.
 
 ## Agent skills
 
@@ -231,17 +207,13 @@ both binaries, and are served by a running server:
 | `GET /api/skills/<name>` | one skill as `text/markdown` |
 | `GET /api/info` | SDK/server version, served-skill hash, routing, and configured capabilities |
 
-`/skill.md` is served on the base host only. On a site host that path belongs
-to the site, so a deployed file of the same name still wins.
-
-`shared skill install` fetches from the server first and falls back to its
-built-in copy when the server is unreachable. The reason: an agent then reads
-the skill for the server it is deploying to, not the one the CLI was built
-from.
+`/skill.md` is base-host only, identifies the URL scheme, and loses to a
+same-named site file on site hosts. `shared skill install` uses the server copy,
+falling back to its built-in copy if unreachable.
 
 ## URL schemes
 
-A site is addressed one of two ways, chosen for the whole server:
+Choose one URL mode per server:
 
 | Mode | Site URL | Use when |
 | --- | --- | --- |
@@ -253,20 +225,13 @@ SHARED_URL_MODE=path SHARED_PATH_PREFIX=/s sharedd   # http://host:8787/s/hello/
 SHARED_URL_MODE=subdomain sharedd                    # http://hello.host:8787/ (default)
 ```
 
-Everything else follows the mode without configuration: `shared deploy` and
-`shared rollback` print the site's real URL, `/api/sites` carries a `url` per
-site, `shared open` reads that URL back from the server, the home page links each
-site at its own address, upload URLs come back under the right prefix, and the
-skill served at `/skill.md` says which scheme the server uses. A page's markup is
-the same either way — the SDK resolves the site from the page's own address, so
-`<script src="/shared.js"></script>` and every `/api/...` call land on the right
-site.
+Deploy and rollback return each site URL; `/api/sites` includes a `url` field,
+and `shared open` uses it. Upload URLs follow the mode. The SDK resolves sites from
+their address, so markup and `/api/...` calls stay the same.
 
 ### Behind a reverse proxy / tailscale serve
 
-`sharedd` serves plain HTTP on a listen address. Put a TLS proxy in front of it
-and the listen address stops describing how clients reach the server, so tell it
-the origin that they actually use:
+`sharedd` serves HTTP. Behind a TLS proxy, set the client-facing public origin:
 
 ```sh
 SHARED_ADDR=127.0.0.1:8787 \
@@ -275,59 +240,44 @@ SHARED_PUBLIC_URL=https://host.example.ts.net \
   sharedd
 ```
 
-Set `SHARED_BASE_HOST` to the same host (`host.example.ts.net`); when it is unset
-it defaults to the public URL's host, and a value that disagrees with it is a
-startup error rather than a silently wrong URL. With that running, a deploy of
-`hello` prints `https://host.example.ts.net/s/hello/`, `/api/sites` states the
-same URL, `shared open hello` opens it, and `/skill.md` names it.
+Set `SHARED_BASE_HOST` to the same host, or it defaults to the public URL's
+host. A mismatch fails at startup. Set only scheme and host[:port], with no
+path, query, or fragment. One trailing slash is accepted and removed. Use
+`http` or `https`; omit port 443. Generated URLs use the public port, not the
+listen port. Without a public URL, they follow the listen address. Deploying
+`hello` with this setting prints `https://host.example.ts.net/s/hello/`. Forward
+the original `Host` header for subdomain routing.
 
-The value is scheme plus host[:port] only — no path, query or fragment; a single
-trailing slash is accepted and dropped. The scheme is `https` or `http`, the port
-is optional (leave it off for 443), and the listen port no longer appears in any
-stated URL. Unset, every URL is exactly what the listen address implies.
-
-Behind Tailscale, a serve rule to loopback is all the proxy you need:
+For Tailscale, serve loopback:
 
 ```sh
 tailscale serve --bg --https=443 http://127.0.0.1:8787
 ```
 
-The proxy must pass the original `Host` header through: in subdomain mode the
-site is read from it, and path mode routes on the path regardless.
-
-`SHARED_PUBLIC_ORIGIN` (NixOS `publicOrigin`) is also supported. Unlike the
-legacy `SHARED_PUBLIC_URL` setting, it can keep a separate internal base host
-as a LAN alias. It accepts no trailing slash. If both settings are supplied,
-they must identify the same origin; conflicting settings are a startup error.
+`SHARED_PUBLIC_ORIGIN` (NixOS `publicOrigin`) allows a separate internal base
+host as a LAN alias, unlike `SHARED_PUBLIC_URL`. It rejects a trailing slash.
+If both settings are set, they must identify the same origin or startup fails.
 
 ### Subdomain routing
 
-Each site lives at `http://<name>.<base-host><port>/`. Modern browsers resolve
-any `*.localhost` name to `127.0.0.1` without `/etc/hosts` entries, so
-`http://hello.localhost:8787` just works out of the box. To serve under a real
-domain on your LAN, set `SHARED_BASE_HOST` (e.g. `shared.lan`) and point a
-wildcard DNS record at the box.
-
-Per-site data endpoints (db, uploads, ws) use the requesting site — the first
-label of the `Host` header in subdomain mode, the segment under the path prefix
-in path mode. This avoids accidentally mixing data, but is not an authorization
-boundary: the platform has no auth, and path-mode sites share a browser origin. The deploy endpoint takes its target from `?site=`. Site names
-must match `^[a-z0-9][a-z0-9-]{0,62}$`.
+`*.localhost` resolves to `127.0.0.1` without `/etc/hosts`. For a LAN domain,
+set `SHARED_BASE_HOST` (for example, `shared.lan`) and wildcard DNS. Per-site DB,
+upload, and WS endpoints select sites by the first `Host` label or path
+segment. This is not access control: there is no auth, and path-mode sites share
+an origin. Deploy names its target with `?site=`; names match
+`^[a-z0-9][a-z0-9-]{0,62}$`.
 
 ## Client API
-
-Every site can load the shared client library:
 
 ```html
 <script src="/shared.js"></script>
 ```
 
-The library scopes everything to the current site automatically. `shared.version`
-identifies the SDK contract, and `internal/web/shared.d.ts` supplies TypeScript
-and editor declarations, also served at `/shared.d.ts`, without requiring a frontend build. Synchronous methods
-such as `subscribe` and `channel` return close handles; document, identity,
-upload, and AI operations return promises. Invalid callback shapes produce an
-error with a correct usage example rather than a silently inactive listener.
+The library scopes requests to the current site. `shared.version` identifies
+the SDK contract. TypeScript declarations in `internal/web/shared.d.ts` are
+served at `/shared.d.ts`; no frontend build is needed. `subscribe` and `channel`
+return close handles; document, identity, upload, and AI operations return
+promises. Invalid callback shapes throw synchronously with a usage example.
 
 ### shared.db
 
@@ -355,8 +305,8 @@ const sub = posts.subscribe({
 
 ### shared.ai
 
-A proxy to an OpenAI-compatible chat API (OpenAI, or a gateway like LiteLLM) —
-your key stays on the server.
+A proxy for OpenAI-compatible chat APIs such as OpenAI and LiteLLM. The key
+stays on the server.
 
 ```js
 const reply = await shared.ai.chat('Summarize this in one line: ...');
@@ -385,9 +335,8 @@ img.src = url;   // served from /uploads/<site>/<rand>-ai.png
 const res = await shared.ai.image({ prompt: 'a logo', size: '512x512' });
 ```
 
-Requires `OPENAI_BASE_URL` and `OPENAI_API_KEY` to be set on the server;
-image generation also needs `SHARED_AI_IMAGE_MODEL` (or a `model` in the call).
-Otherwise calls fail with an error message.
+Set server-side `OPENAI_BASE_URL` and `OPENAI_API_KEY`. Image generation also
+needs `SHARED_AI_IMAGE_MODEL` or a per-call `model`; otherwise calls fail.
 
 ### shared.uploads
 
@@ -421,14 +370,14 @@ derived from `SHARED_USER` (or `$USER`).
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/info` | Read-only versions, skill hash, routing/origin, and configured feature booleans; no credentials or upstream calls |
-| `GET` | `/api/manifest?site=N` | Read-only sorted file paths, sizes, SHA-256 hashes, and current version; missing site is version 0 with no files |
-| `POST` | `/api/deploy?site=N` | Body: gzipped tarball of site dir → `{"site","url","version","provenance"}`; 409 on version conflict (see below) |
+| `GET` | `/api/info` | Versions, skill hash, routing, and configured capability booleans; no credentials or upstream calls |
+| `GET` | `/api/manifest?site=N` | Sorted paths, sizes, SHA-256 hashes, and version; missing site is version 0 with no files |
+| `POST` | `/api/deploy?site=N` | Gzipped site tarball → `{"site","url","version","provenance"}`; 409 on version conflict |
 | `POST` | `/api/rollback?site=N` | Restore the newest saved version → `{"site","url","version"}` |
 | `GET` | `/api/versions?site=N` | `{"current":{"seq","time","deployer","source"},"versions":[{"timestamp"}]}`, newest first |
-| `GET` | `/api/sites` | `{"sites":[{"name","updatedAt","bytes","views","deployer","deploys"}]}` (`bytes` = total on-disk size) |
+| `GET` | `/api/sites` | `{"sites":[{"name","updatedAt","bytes","views","deployer","deploys"}]}` (`bytes` is on-disk size) |
 | `DELETE` | `/api/sites/{name}` | Remove a site and all its data → `{"deleted":true}` |
-| `GET` | `/api/export` | Streams a gzipped tarball of the entire data directory |
+| `GET` | `/api/export` | Streams a gzipped archive of all server data |
 | `GET` | `/api/db/{col}` | `{"docs":[...]}` |
 | `POST` | `/api/db/{col}` | JSON body → created doc (201) |
 | `GET` | `/api/db/{col}/{id}` | Doc, or 404 `{"error":...}` |
@@ -441,10 +390,8 @@ derived from `SHARED_USER` (or `$USER`).
 | `GET` | `/api/identity` | `{"email","name"}` |
 | `GET` | `/api/ws?channel=C` | WebSocket broadcast channel |
 
-Per-site endpoints (db, uploads, ws) take the site from the request's subdomain,
-or from the segment under the path prefix in path mode (`/s/<site>/api/...`). The
-platform endpoints (info, manifest, deploy, sites, versions, rollback, export, skills) stay at the
-root and name their site explicitly.
+Per-site endpoints use the subdomain or `<prefix>/<site>/api/...` in path mode.
+Platform endpoints stay at root; site-specific calls name sites explicitly.
 
 ## Environment variables
 
@@ -477,13 +424,12 @@ data/
   identity.json            optional identity override: {"email","name"}
 ```
 
-Everything is plain files — back it up with whatever you already use.
+Data uses plain files; back it up with your usual tools.
 
 ## Deletion and rollback
 
-Each replacement deploy moves the previous site into
-`versions/<site>/<unix-timestamp>/` and prunes to the newest
-`SHARED_KEEP_VERSIONS` (default 3; set `0` to just discard the old copy).
+Each deploy moves the previous site to `versions/<site>/<unix-timestamp>/` and
+keeps `SHARED_KEEP_VERSIONS` versions (default `3`; `0` disables versioning).
 
 ```sh
 shared versions mysite    # list saved versions, newest first
@@ -497,30 +443,26 @@ evicts its in-memory collection state, closing any open subscriptions.
 
 ## Deploy attribution and overwrite protection
 
-Every deploy and rollback is recorded in `meta/<site>.json` with a sequence
-number, timestamp, and deployer identity, sent by the CLI as
-`X-Shared-Deployer`: the git email configured for the deployed directory plus
-the machine, e.g. `you@example.com (user@hostname)`, or just `user@hostname`
-without git. `shared list` and `shared versions` show who deployed last.
+Deploys and rollbacks record sequence, time, and deployer in
+`meta/<site>.json`. The CLI sends `X-Shared-Deployer` with the deployed
+folder's Git email and machine (`you@example.com (user@hostname)`), or just
+`user@hostname` without Git. `shared list` and `shared versions` show the last
+deployer.
 
-Deploys are also guarded against accidental overwrites, git
-`--force-with-lease` style: the CLI remembers the version it last deployed
-(in `.shared/state.json` next to the site, never uploaded) and sends it as
-`X-Shared-Prev-Version`. If someone else deployed in between, the server
-answers 409 with their identity and the CLI asks before overwriting:
+The CLI sends the version from `.shared/state.json` (never uploaded) as
+`X-Shared-Prev-Version`. On conflict, the server returns 409 with the deployer's
+identity. The CLI asks before overwriting:
 
 ```
 hello was deployed by alice@host at 2026-07-14T23:40:23Z since your last deploy — overwrite? [y/N]
 ```
 
-With no local state (fresh checkout, new machine) the CLI instead asks the
-server who deployed last and warns if it wasn't you. `--force` (or the
-`X-Shared-Force: 1` header) skips both checks; requests without a
-prev-version header (curl, older CLIs) are accepted unchecked.
+Without local state, the CLI asks who deployed last and warns if it was not
+you. `--force` or `X-Shared-Force: 1` skips both checks. Requests without
+`X-Shared-Prev-Version` (curl or older CLIs) are accepted unchecked.
 
 ## Metrics
 
-The server counts page views per site — `GET` requests for HTML documents,
-not assets or API calls — batched in memory and flushed to `meta/<site>.json`
-every 30 seconds, with per-day buckets kept for 30 days. Totals show up in
-`shared list`, on the homepage, and in `GET /api/sites`.
+The server counts HTML `GET`s, excluding assets and API calls. It flushes
+in-memory batches to `meta/<site>.json` every 30 seconds, keeps daily counts for
+30 days, and shows totals in `shared list`, the homepage, and `GET /api/sites`.

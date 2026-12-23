@@ -3,7 +3,7 @@ name: shared-sites
 description: Build, verify, and deploy static sites and apps on the self-hosted Shared platform.
 ---
 
-# Shared Sites
+# Shared sites
 
 **No authentication: trusted LAN/VPN only.** Anyone who can reach the server can
 read or write its sites. Site scoping is not a permission system; path-mode
@@ -11,16 +11,35 @@ sites also share a browser origin. Keep credentials and private secrets out.
 
 ## Workflow
 
-1. Discover the target server and read its served skill (`/skill.md`) and SDK (`/shared.js`). The server's served contract is authoritative; compare its SDK version and skill hash when provided. Do not assume this source file is newer.
-2. Choose static HTML/CSS/JS unless persistence, realtime updates, uploads, identity, or AI are needed. Start from an existing site when appropriate; name the source directory and repository.
-3. Build a readable page: lead with the answer, audience, status, and next action. Use a comfortable 65-80 character body measure, clear hierarchy, sufficient label size/contrast, and real examples. Mark measurements, assumptions, and proposals distinctly.
-4. Verify locally first: syntax, links/assets, responsive layout, keyboard access, long text, empty/error states, and readability at mobile width and 200% zoom. Use `textContent` for untrusted text, not `innerHTML`.
-5. Before deploy, inspect exactly what will be replaced. A deploy replaces the complete remote site directory: remote files absent locally are removed. Use a new site name for a new deliverable unless replacement is intended. `--force` bypasses conflict protection and requires explicit user authorization; never use it just because a deploy was cancelled.
-6. Deploy only to the intended server. Use the exact URL printed by the server/CLI; do not guess host, scheme, path prefix, or compose URLs from examples. Report the URL, source location, and what was verified.
+1. Find the target server. Read its served skill (`/skill.md`) and SDK
+   (`/shared.js`). Treat the server's contract as authoritative. Compare its SDK
+   version and skill hash when provided. Do not assume this source file is newer.
+2. Use static HTML, CSS, and JS unless you need persistence, realtime updates,
+   uploads, identity, or AI. Start from an existing site when appropriate. Name
+   the source directory and repository.
+3. Build a readable page. Lead with the answer, audience, status, and next
+   action. Keep body text roughly 65-80 characters wide. Use clear hierarchy,
+   readable labels, sufficient contrast, and real examples. Distinguish
+   measurements, assumptions, and proposals.
+4. Verify the page locally. Check syntax, links, assets, responsive layout,
+   keyboard access, long text, empty and error states, and readability at mobile
+   width and 200% zoom. Use `textContent`, not `innerHTML`, for untrusted text.
+5. Before deployment, inspect exactly what will be replaced. Deployment replaces
+   the complete remote site directory and removes remote files that are absent
+   locally. Use a new site name for a new deliverable unless you intend to
+   replace an existing site. `--force` bypasses conflict protection. Use it only
+   with explicit user authorization, never just because a deploy was cancelled.
+6. Deploy only to the intended server. Use the exact URL from the server or CLI.
+   Do not guess the host, scheme, or path prefix, or build URLs from examples.
+   Report the URL, source location, and checks you ran.
 
 ## Server and CLI contract
 
-The target server can use subdomain URLs (`http://<site>.<base-host>/`) or path URLs (`http://<base-host><prefix>/<site>/`). The server-served skill describes its mode; deploy output is authoritative for the exact URL. Load `<script src="/shared.js"></script>`; the SDK resolves API and websocket URLs for the current site in either mode.
+The target server uses subdomain URLs (`http://<site>.<base-host>/`) or path
+URLs (`http://<base-host><prefix>/<site>/`). Its served skill describes the
+mode. Use deploy output for the exact URL. Load
+`<script src="/shared.js"></script>`. The SDK resolves API and websocket URLs
+for the current site in either mode.
 
 Use these commands with a current CLI/server; older installs may need updating:
 
@@ -58,7 +77,11 @@ under `.shared/`, but never commits or backs up the site's source repository.
 
 ## SDK contract (`window.shared`)
 
-`shared.version` is `'1'`; editor declarations are served at `/shared.d.ts`. DB reads/writes, uploads, identity, and AI calls return promises; collection/channel/listener registration is synchronous. Invalid callback and identifier shapes throw synchronously before opening a socket. Async API validation rejects its promise.
+`shared.version` is `'1'`. Editor declarations are served at `/shared.d.ts`.
+DB reads and writes, uploads, identity, and AI calls return promises. Collection,
+channel, and listener registration is synchronous. Invalid callback and
+identifier shapes throw synchronously before the SDK opens a socket. Async API
+validation rejects its promise.
 
 ### Documents
 
@@ -138,6 +161,12 @@ Uploads return a site-scoped URL. Do not store secrets in site data; anyone who 
 
 ## Safe verification
 
-- Start with read-only checks: inspect served contracts, page links/assets, browser layout, and server reachability. Stubbed browser tests do not prove live persistence, routing, or reconnect behavior.
-- For DB, upload, websocket, or AI behavior, use a disposable site/data set only when the user authorizes it. AI generation may incur cost; do not call it just to test reachability. Never POST test documents to a live user's collection as a smoke test.
-- Report the boundary of verification (static, mocked, or live) and any disposable data cleanup. Do not expose credentials or server configuration secrets.
+- Start with read-only checks. Inspect served contracts, page links and assets,
+  browser layout, and server reachability. Stubbed browser tests do not prove
+  live persistence, routing, or reconnect behavior.
+- For DB, upload, websocket, or AI behavior, use a disposable site and data set
+  only with user authorization. AI generation may cost money. Do not call it just
+  to test reachability. Never POST test documents to a live user's collection as
+  a smoke test.
+- Report whether checks were static, mocked, or live. Report any disposable-data
+  cleanup. Do not expose credentials or server configuration secrets.

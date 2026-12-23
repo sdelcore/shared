@@ -1,90 +1,77 @@
-# Verify A Shared Site
+# Verify a shared site
 
-Choose checks for the feature being delivered. A static research brief does not
-need a document write or an AI generation. Shared has no authentication: keep
-private tests on a local instance or an explicitly authorized disposable site.
-Never create test records in a live collection just to check reachability.
+Choose feature checks. Shared has no auth. Test privately on a local
+instance or authorized disposable site, never in a live collection just to
+check reachability. Static briefs need no DB writes or AI calls.
 
-## Before Deployment
+## Before deployment
 
 ```sh
 shared doctor
 shared deploy ./site --name mysite --dry-run
 ```
 
-Confirm the selected server, the exact site name, and every removed file. Deploy
-replaces all static files, not just the ones changed locally. It does not commit
-source. Check Git status and keep the source directory, assets, and measurements
-in the intended repository before calling the deliverable backed up.
+Confirm server, site name, and removed files. Deploy replaces static files but
+does not commit source. Check Git status and keep source, assets, and
+measurements in the intended repository. Compare the installed skill with
+`/skill.md` and `doctor`'s hash before updating it.
 
-The skill installed for your agent can differ from the target server. Read the
-server's `/skill.md` and compare the hash shown by `doctor`; do not overwrite an
-installed skill without choosing to update it.
+## Readable page acceptance
 
-## Readable Page Acceptance
+- State purpose, audience, status, conclusion, and next action on the first
+  screen. Label examples, measurements, estimates, assumptions, proposals, and
+  pending work. Keep sources and measurement timestamps near claims.
+- Keep prose near 65-80 characters per line, with readable sizes and contrast,
+  including disabled states. Test 320, 390, 768, and 1280 CSS pixels, 200% zoom,
+  and long titles, URLs, IDs, and names. Code and tables may scroll; pages must
+  not scroll horizontally by accident.
+- Show an example before the architecture diagram. Give diagrams text
+  equivalents; keep SVG labels inside boxes at narrow widths. Keep background
+  and evidence from burying the answer. Add expand-all for collapsible content
+  hidden from browser search.
+- Use Tab and Shift-Tab to reach controls and check visible focus. Name buttons
+  and associate labels and errors programmatically. Check that Enter and Space
+  activate controls and Escape dismisses UI. Check comments without text
+  selection, print output, and reduced motion.
+- Report the URL, source path, checks run, and gaps. HTTP 200 alone does not
+  prove rendering or interaction. Preserve the site's design; these checks are
+  not an accessibility audit.
 
-- The first screen says what this is, who it is for, its current status, the
-  conclusion, and the next decision or action. Examples are labeled examples.
-- Main prose has a comfortable reading width (roughly 65-80 characters), readable
-  body and label sizes, and enough contrast in normal and disabled states.
-- A concrete example explains the flow before the full architecture diagram.
-  Every diagram has a text equivalent; SVG labels fit their boxes at narrow widths.
-- Verified measurements, estimates, assumptions, proposals, and pending work are
-  visibly different. Sources and measurement timestamps stay near the claims.
-- Background, alternatives, and raw evidence do not bury the answer. Collapsible
-  material has an expand-all route when browser search would otherwise miss it.
-- Test at 320, 390, 768, and 1280 CSS pixels, at 200% zoom, and with long titles,
-  URLs, identifiers, and names. Intentional code/table scrolling is fine;
-  accidental whole-page horizontal scrolling is not.
-- Tab and Shift-Tab reach every control with visible focus. Buttons have useful
-  names; input labels and errors are programmatically associated. Enter/Space
-  activate controls, Escape closes dismissible UI, and selection is not the only
-  way to comment. Check print output and reduced-motion preferences too.
-- Completion reports give the actual URL, source path, what was exercised, and
-  what remains untested. An HTTP 200 alone is not a rendering or interaction test.
+## Static brief or dashboard
 
-These are useful acceptance checks, not a substitute for an accessibility audit.
-Preserve an existing site's design language rather than imposing a new template.
+1. Check console/network errors, source links, assets, long values, narrow
+   layouts, and keyboard use. Distinguish example values from measurements.
+   Label `localStorage` checklists browser-local, not shared state.
+2. Reload for persistence. Skip unused DB/AI calls. Inspect the deploy preview;
+   deploy only when authorized. Use its printed URL. If public links exist,
+   check a bookmarked asset after replacement.
 
-## Static Brief Or Dashboard
+## Interactive review page
 
-1. Open the actual page and inspect console and network errors. Check source
-   links, relative assets, long values, narrow layouts, and keyboard interactions.
-2. Check that examples cannot be mistaken for live measurements and that a
-   localStorage checklist is clearly labeled browser-local, not shared state.
-3. Reload and check the intended persistence. Do not make DB or AI calls when
-   the page does not use them.
-4. Inspect the deploy preview, deploy once authorized, then use the printed URL.
-   Check an existing bookmarked asset when replacing a site with public links.
+Use a local instance or disposable site approved for writes.
 
-## Interactive Review Page
+1. Add section and selected-text comments by keyboard; confirm quotes highlight.
+2. Reload and open another tab. Confirm comment, resolution, and decision
+   changes persist in both without duplicate threads.
+3. Change prose but keep the section ID. Resolve an anchor only if saved quote
+   and context still identify the passage.
+4. Remove or duplicate the passage, or change its section. Keep the thread with
+   a moved or ambiguous state; never attach it elsewhere.
+5. Disconnect and reconnect. Check missed-event resync and that closing the view
+   releases subscriptions. Check missing-backend and failed-write messages.
+6. Remove only test records you created, or remove the disposable site.
 
-Use a local instance or a disposable site approved for test writes.
+Mocked browser tests cover layout and controls, not real routing, persistence,
+WebSocket scoping, or reconnect behavior.
 
-1. Add a section comment using the keyboard. Add a selected-text comment with
-   nearby context; check the quoted passage is highlighted.
-2. Reload and open another tab. Confirm creation, resolution, and decision changes
-   persist and appear in both tabs without duplicate threads.
-3. Change surrounding prose while preserving the section ID. The anchor should
-   resolve only when the saved quote/context still identifies the passage.
-4. Remove or duplicate the passage or change its section. The thread must remain
-   available with a moved/ambiguous anchor state, never silently attach elsewhere.
-5. Disconnect and reconnect. Check missed events resync and closing the view
-   releases subscriptions. Test missing backend and failed-write messages.
-6. Remove only the test records you created, or remove the disposable site.
+## AI features
 
-A browser test using a mocked SDK can validate layout and controls, but does not
-validate real routing, persistence, WebSocket scoping, or reconnect behavior.
+`shared doctor` reports configuration without contacting upstream services.
+Configured does not mean reachable. Generate only when required and when both
+target and cost are approved. Check loading, streaming, errors, and rate limits.
+Keep API keys out of site files and data. General tests must work without credentials.
 
-## AI Features
-
-`shared doctor` reports configuration without contacting the upstream service.
-A configured feature is not a guarantee that a gateway/model is reachable.
-Run a generation only if the feature requires it and the target/cost is
-approved. Check loading, streaming, errors, and rate-limit handling; do not put
-API keys in site files or data. General tests must work without credentials.
-
-## Local Platform Smoke Test
+## Local platform smoke test
 
 Use temporary data and a fresh site name, not your normal daemon. For example:
 
@@ -108,18 +95,17 @@ In another terminal, with an explicit server target:
 /tmp/shared-check/shared versions review-check --server http://localhost:18787
 ```
 
-Repeat in subdomain mode to check host scoping. Keep server/profile/project
-configuration for these tests in temporary directories. To test conflict
-protection, deploy from two separate source directories, advance the server
-version from one, and confirm the other refuses unattended replacement.
-Retain the test directory until verification is complete; stop only the daemon
-you started and remove only the temporary data you created.
+Repeat in subdomain mode for host scoping. Keep server, profile, and project
+config temporary. For conflict protection, deploy from two source directories,
+advance one version, and confirm the other refuses unattended replacement.
+Keep test data until done; stop only your daemon and remove only temporary data
+you created.
 
-## Repository Checks
+## Repository checks
 
-No package manager or frontend compilation is needed. Node 22+ runs dependency-
-free SDK and starter contract tests; Go covers HTTP, manifests, provenance,
-profiles, and deployment helpers.
+Node 22+ runs dependency-free SDK and starter contract tests; Go covers HTTP,
+manifests, provenance, profiles, and deploy helpers. No package manager or
+frontend build is needed.
 
 ```sh
 go vet ./...
@@ -132,11 +118,10 @@ done
 nix build
 ```
 
-CI runs Go checks, Node contract tests, cross-builds, and the Nix package build.
-A dependency-free optional real-browser test builds both binaries, starts its
-own loopback daemon and isolated Chrome profile, deploys all starters and the
-hello example, checks 320/390/768/1280-pixel layouts, and exercises real two-tab
-comments, decisions, moved anchors, local checklist persistence, and SDK cleanup:
+CI runs Go, Node, cross-build, and Nix checks. The optional dependency-free
+browser test builds both binaries, starts an isolated daemon and Chrome profile,
+deploys starters and hello, checks 320/390/768/1280-pixel layouts, and tests
+two-tab comments, decisions, moved anchors, checklist persistence, and SDK cleanup:
 
 ```sh
 node scripts/browser-smoke.cjs
@@ -144,8 +129,6 @@ node scripts/browser-smoke.cjs
 CHROME_BIN=/path/to/chromium node scripts/browser-smoke.cjs
 ```
 
-It uses temporary HOME/config/data directories, removes them after the run, and
-makes no AI calls. It does not connect to your normal daemon. Chrome/Chromium is
-optional; Node contract tests and the Go suite do not require it. Real-browser
-checks do not establish screen-reader support or a complete accessibility audit;
-do not claim those from unit, mocked-SDK, or layout results alone.
+The test uses temporary HOME, config, and data, cleans them up, makes no AI
+calls, and never connects to your daemon. Chrome or Chromium is optional. These
+tests do not prove screen-reader support or a full accessibility audit.
