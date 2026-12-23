@@ -5,19 +5,18 @@ description: Install or update the `shared` CLI — the deploy tool for the self
 
 # Install the shared CLI
 
-Installs `shared`, the CLI that talks to a shared server over HTTP
-(`shared deploy`, `list`, `open`, `rm`, ...). The server (`sharedd`) runs
-elsewhere on the network and is Linux-only — this skill never installs or
-starts the server. Installing the CLI requires no privileges beyond writing
-to a user-writable `PATH` directory.
+Install `shared`, the CLI for a Shared server's HTTP API (`shared deploy`,
+`list`, `open`, `rm`, and other commands). The server (`sharedd`) runs elsewhere
+on the network and supports Linux only. This skill does not install or start the
+server. The CLI needs only permission to write to a user-writable `PATH`
+directory.
 
 ## Steps
 
 1. **Check if already installed**: if `shared --help` succeeds, skip to
-   step 3 (or reinstall with the same method if the user asked for an
-   update).
+   step 3. If the user asked for an update, reinstall with the same method.
 
-2. **Install — first matching method wins**:
+2. **Install using the first matching method**:
 
    - **Nix** (`nix --version` works):
 
@@ -58,15 +57,15 @@ to a user-writable `PATH` directory.
      `%LOCALAPPDATA%\Programs\shared\`, creating it and appending it to the
      user `PATH` if needed.
 
-3. **Point it at the server**: `shared` defaults to
-   `http://localhost:8787`, which is almost never right for a CLI-only
-   machine. Ask the user for their server URL (e.g. `http://shared.example` or
-   `http://<host>:8787`) if it isn't already known, then persist it:
+3. **Set the server URL**: `shared` defaults to
+   `http://localhost:8787`. On a CLI-only machine, `localhost` points to that
+   machine, not the server. Ask the user for the server URL if it is unknown
+   (for example, `http://shared.example` or `http://<host>:8787`), then save it:
 
    - Unix shells: `export SHARED_SERVER=<url>` in the shell profile
    - Windows: `setx SHARED_SERVER <url>` (takes effect in new terminals)
 
-4. **Verify end to end**: run `shared list` (in a fresh environment where
-   `SHARED_SERVER` is set). It should print the deployed sites or an empty
-   list; a connection error means the URL is wrong or the server is
-   unreachable — troubleshoot with the user rather than reinstalling.
+4. **Verify the connection**: in a fresh environment with `SHARED_SERVER` set,
+   run `shared list`. The command prints deployed sites or an empty list. If it
+   reports a connection error, troubleshoot the URL or server reachability
+   instead of reinstalling.

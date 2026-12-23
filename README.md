@@ -1,10 +1,10 @@
 # shared
 
-One small Go server that hosts many static sites — subdomain per site, or path
-per site when the host cannot do wildcard names — a whole-site replacement deploy flow, and
-a batteries-included client-side JS API — a document DB with realtime
-subscriptions, an AI chat proxy, file uploads, websocket channels, and identity.
-Drop a `<script src="/shared.js">` into any page and go.
+A small Go server for static sites. Each site gets a subdomain, or a path when
+you cannot use wildcard DNS. Deploys replace the whole site. The client-side JS
+API includes a document DB with realtime subscriptions, an AI chat proxy, file
+uploads, websocket channels, and identity. Add `<script src="/shared.js">` to a
+page to use it.
 
 **No auth. Single user, trusted network only.** Anyone who can reach the port
 can read and write everything. Run it on your LAN or behind a VPN, not the
@@ -42,9 +42,9 @@ deletes the site and all its data (same as `shared rm`).
 
 ## Install
 
-Two parts: `sharedd`, the server you host on one Linux box on your network,
-and `shared`, the CLI you run from any machine to deploy to it. The server
-only ships for Linux; the CLI ships for Linux and Windows.
+The platform has two parts: `sharedd`, the server you host on a Linux machine,
+and `shared`, the CLI you use to deploy from any machine. The server ships only
+for Linux. The CLI ships for Linux and Windows.
 
 ### Hosting the server
 
@@ -54,8 +54,8 @@ only ships for Linux; the CLI ships for Linux and Windows.
 nix profile install github:sdelcore/shared
 ```
 
-On NixOS, use the bundled module instead — it runs `sharedd` as a hardened
-systemd service with state in `/var/lib/shared`:
+On NixOS, use the bundled module instead. It runs `sharedd` as a hardened
+systemd service and stores state in `/var/lib/shared`:
 
 ```nix
 {
@@ -86,7 +86,7 @@ sudo install -m 0755 sharedd shared /usr/local/bin/
 ```
 
 Or build from source. This needs Go 1.24+, which is newer than what Ubuntu
-24.04's apt ships — install it from [go.dev/dl](https://go.dev/dl/):
+24.04's apt ships. Install it from [go.dev/dl](https://go.dev/dl/):
 
 ```sh
 CGO_ENABLED=0 go install github.com/sdelcore/shared/cmd/...@latest
@@ -132,7 +132,7 @@ Any machine on the network can deploy to the server; point the CLI at it with
 go install github.com/sdelcore/shared/cmd/shared@latest
 ```
 
-**Windows** (CLI only — the server is not supported on Windows). Download
+**Windows** (CLI only; the server does not support Windows). Download
 `shared_<version>_windows_amd64.zip` (or `arm64`) from the
 [releases page](https://github.com/sdelcore/shared/releases), unzip
 `shared.exe` somewhere on `PATH`, and set the server once:
@@ -255,18 +255,16 @@ SHARED_URL_MODE=subdomain sharedd                    # http://hello.host:8787/ (
 
 Everything else follows the mode without configuration: `shared deploy` and
 `shared rollback` print the site's real URL, `/api/sites` carries a `url` per
-site, `shared open` reads that URL back from the server, the home page links each
-site at its own address, upload URLs come back under the right prefix, and the
-skill served at `/skill.md` says which scheme the server uses. A page's markup is
-the same either way — the SDK resolves the site from the page's own address, so
-`<script src="/shared.js"></script>` and every `/api/...` call land on the right
-site.
+site, `shared open` reads that URL from the server, and the home page links each
+site at its own address. Upload URLs use the right prefix, and `/skill.md` says
+which scheme the server uses. A page's markup is the same in either mode. The SDK
+resolves the site from the page's address, so `<script src="/shared.js"></script>`
+and every `/api/...` call reach the right site.
 
 ### Behind a reverse proxy / tailscale serve
 
-`sharedd` serves plain HTTP on a listen address. Put a TLS proxy in front of it
-and the listen address stops describing how clients reach the server, so tell it
-the origin that they actually use:
+`sharedd` serves plain HTTP on its listen address. A TLS proxy changes the
+address clients use to reach the server. Set the public origin to that address:
 
 ```sh
 SHARED_ADDR=127.0.0.1:8787 \
@@ -275,16 +273,17 @@ SHARED_PUBLIC_URL=https://host.example.ts.net \
   sharedd
 ```
 
-Set `SHARED_BASE_HOST` to the same host (`host.example.ts.net`); when it is unset
-it defaults to the public URL's host, and a value that disagrees with it is a
-startup error rather than a silently wrong URL. With that running, a deploy of
-`hello` prints `https://host.example.ts.net/s/hello/`, `/api/sites` states the
-same URL, `shared open hello` opens it, and `/skill.md` names it.
+Set `SHARED_BASE_HOST` to the same host (`host.example.ts.net`). If unset, it
+defaults to the public URL's host. A mismatch causes a startup error. With this
+configuration, deploying `hello` prints `https://host.example.ts.net/s/hello/`.
+`/api/sites` returns the same URL, `shared open hello` opens it, and `/skill.md`
+names it.
 
-The value is scheme plus host[:port] only — no path, query or fragment; a single
-trailing slash is accepted and dropped. The scheme is `https` or `http`, the port
-is optional (leave it off for 443), and the listen port no longer appears in any
-stated URL. Unset, every URL is exactly what the listen address implies.
+Set only a scheme and host[:port]. Do not include a path, query, or fragment.
+The server accepts and removes one trailing slash. Use `https` or `http` and an
+optional port (omit it for 443). Generated URLs use the public origin's port,
+not the server's listen port. Without a public URL, they follow the listen
+address.
 
 Behind Tailscale, a serve rule to loopback is all the proxy you need:
 
@@ -308,11 +307,12 @@ any `*.localhost` name to `127.0.0.1` without `/etc/hosts` entries, so
 domain on your LAN, set `SHARED_BASE_HOST` (e.g. `shared.lan`) and point a
 wildcard DNS record at the box.
 
-Per-site data endpoints (db, uploads, ws) use the requesting site — the first
-label of the `Host` header in subdomain mode, the segment under the path prefix
-in path mode. This avoids accidentally mixing data, but is not an authorization
-boundary: the platform has no auth, and path-mode sites share a browser origin. The deploy endpoint takes its target from `?site=`. Site names
-must match `^[a-z0-9][a-z0-9-]{0,62}$`.
+Per-site data endpoints (db, uploads, and ws) use the requesting site. In
+subdomain mode, the site is the first label of the `Host` header. In path mode,
+it is the segment under the path prefix. This separation is not an authorization
+boundary. The platform has no auth, and path-mode sites share a browser origin.
+The deploy endpoint gets its target from `?site=`. Site names must match
+`^[a-z0-9][a-z0-9-]{0,62}$`.
 
 ## Client API
 
@@ -322,12 +322,12 @@ Every site can load the shared client library:
 <script src="/shared.js"></script>
 ```
 
-The library scopes everything to the current site automatically. `shared.version`
-identifies the SDK contract, and `internal/web/shared.d.ts` supplies TypeScript
-and editor declarations, also served at `/shared.d.ts`, without requiring a frontend build. Synchronous methods
-such as `subscribe` and `channel` return close handles; document, identity,
-upload, and AI operations return promises. Invalid callback shapes produce an
-error with a correct usage example rather than a silently inactive listener.
+The library scopes all requests to the current site. `shared.version` identifies
+the SDK contract. `internal/web/shared.d.ts` supplies TypeScript and editor
+declarations, also served at `/shared.d.ts`; no frontend build is needed.
+Synchronous methods such as `subscribe` and `channel` return close handles.
+Document, identity, upload, and AI operations return promises. Invalid callback
+shapes produce an error with a usage example instead of an inactive listener.
 
 ### shared.db
 
@@ -355,8 +355,8 @@ const sub = posts.subscribe({
 
 ### shared.ai
 
-A proxy to an OpenAI-compatible chat API (OpenAI, or a gateway like LiteLLM) —
-your key stays on the server.
+A proxy to an OpenAI-compatible chat API, such as OpenAI or LiteLLM. Your key
+stays on the server.
 
 ```js
 const reply = await shared.ai.chat('Summarize this in one line: ...');
@@ -441,10 +441,11 @@ derived from `SHARED_USER` (or `$USER`).
 | `GET` | `/api/identity` | `{"email","name"}` |
 | `GET` | `/api/ws?channel=C` | WebSocket broadcast channel |
 
-Per-site endpoints (db, uploads, ws) take the site from the request's subdomain,
-or from the segment under the path prefix in path mode (`/s/<site>/api/...`). The
-platform endpoints (info, manifest, deploy, sites, versions, rollback, export, skills) stay at the
-root and name their site explicitly.
+Per-site endpoints (db, uploads, and ws) take the site from the request's
+subdomain or, in path mode, from the segment under the prefix
+(`/s/<site>/api/...`). Platform endpoints (info, manifest, deploy, sites,
+versions, rollback, export, and skills) stay at the root and name the site
+explicitly.
 
 ## Environment variables
 
@@ -477,7 +478,7 @@ data/
   identity.json            optional identity override: {"email","name"}
 ```
 
-Everything is plain files — back it up with whatever you already use.
+All data uses plain files. Back it up with your existing tools.
 
 ## Deletion and rollback
 
@@ -520,7 +521,7 @@ prev-version header (curl, older CLIs) are accepted unchecked.
 
 ## Metrics
 
-The server counts page views per site — `GET` requests for HTML documents,
-not assets or API calls — batched in memory and flushed to `meta/<site>.json`
-every 30 seconds, with per-day buckets kept for 30 days. Totals show up in
-`shared list`, on the homepage, and in `GET /api/sites`.
+The server counts `GET` requests for HTML documents as page views. It excludes
+assets and API calls. The server batches counts in memory and flushes them to
+`meta/<site>.json` every 30 seconds. It keeps daily counts for 30 days. Totals
+appear in `shared list`, on the homepage, and in `GET /api/sites`.
